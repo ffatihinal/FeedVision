@@ -3,7 +3,7 @@ FeedVision — Hareket parametreleri kalıcı deposu (motion_params.json)
 
 Ne yapar: step/DC motor fiziksel birim dönüşümlerinde (mm/s, mm, RPM <-> ham
 firmware komutları — bkz. motion_calc.py) kullanılan donanım ölçülerini
-saklar/okur: tahrik tekerleği çapı (step+DC ortak, D_drive_mm), DC motorun
+saklar/okur: vidalı mil adımı (NEMA23, screw_lead_mm), DC motorun
 sürtünme tekerleği çapı (D_wheel_dc_mm — D_drive ile aynı değer olması
 beklenir ama ayrı alan, "özdeş" olsa da garanti olsun diye), besleme çubuğu
 çapı (D_rod_mm), DC motorun %100 duty'deki tahmini boşta dönüş hızı
@@ -48,7 +48,7 @@ _BOOL_FIELDS: frozenset[str] = frozenset({"assist_dir_invert"})
 # spesifikasyonu) — Admin panelinden değiştirilebilir; buradaki değerler
 # SADECE dosya hiç yoksa veya bir alan eksikse kullanılır.
 DEFAULTS: dict[str, float | int | bool] = {
-    "D_drive_mm": 52.0,  # tahrik tekerleği (step+DC, özdeş) çapı — sahada kesin efektif değer teyit edilecek
+    "screw_lead_mm": 5.0,  # vidalı mil adımı (mm/tur), SFU1605
     "D_wheel_dc_mm": 52.0,  # DC motorun sürtünme tekeri çapı — D_drive ile aynı beklenir, ayrı alan
     "D_rod_mm": 10.0,  # besleme çubuğu çapı — mevcut stok, ileride değişebilir
     "RPM_MAX_NOLOAD": 100.0,  # DC motor milinin %100 duty'deki tahmini boşta dönüş hızı — PLACEHOLDER, sahada %100 duty'de arayüzdeki encoder hızından okunup güncellenecek

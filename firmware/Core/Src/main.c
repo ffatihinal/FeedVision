@@ -81,6 +81,23 @@
  * verdiğini söylüyor; biz 4 kat güvenlik payı bırakıp 50 kHz'de duruyoruz.
  * Üst sınır 60000 us: timer 1 MHz'de çalıştığı için yarım periyot 65535'i
  * (16 bit sayacın tavanı) geçemez.                                          */
+/* --- Uç switch'leri (vidalı mil, 23-12-2026) -----------------------------
+ * Her uçta iki KW12 NC kontağı SERİ: toprak -> COM, NC -> COM, NC -> pin.
+ * İç pull-up: kapalı devre = LOW (serbest); basılı YA DA kopuk kablo = HIGH.
+ * Geri (motor tarafı) = PA4 (A2), ileri (chamber tarafı) = PA5 (A3).      */
+#define LIM_BACK_Pin          GPIO_PIN_4
+#define LIM_FWD_Pin           GPIO_PIN_5
+#define LIM_GPIO_Port         GPIOA
+/* İleri uca götüren "dir" değeri. Sahada motor ters dönerse burayı DEĞİL,
+ * motorun tek bir bobin çiftinin uçlarını (A+ ile A-) yer değiştir: arayüz de
+ * dir 0 = ileri varsayar. */
+#define LIM_FWD_DIR           0U
+#define LIM_PRESS_MS          3U     /* bu kadar kesintisiz HIGH = basılı */
+#define LIM_RELEASE_MS        20U    /* bu kadar kesintisiz LOW = bırakıldı */
+/* Basılı bir switch'ten uzaklaşırken switch bu adımda bırakmazsa dur
+ * (yön ters / kablo arızası). 3200 adım = 5 mm (3200 darbe/tur, 5 mm/tur). */
+#define LIM_ESCAPE_STEPS      3200U
+
 #define STEP_MIN_DELAY_US     20U
 #define STEP_MAX_DELAY_US     60000U
 
@@ -222,6 +239,18 @@ typedef struct {
 
 static step_generator_t g_step = {0, 0, 0};
 
+/* --- Uç switch durumu (1 ms tick kesmesi günceller) --------------------- */
+#define LIM_BACK   0U
+#define LIM_FWD    1U
+static volatile uint8_t g_lim_active[2];   /* 1 = basılı (debounce edilmiş) */
+static uint8_t          g_lim_count[2];    /* debounce sayacı */
+static volatile uint8_t g_lim_stop;        /* son duruş sebebi: 0=yok, 1=geri uç, 2=ileri uç, 3=switch arızası */
+/* Switch basılıyken ondan uzaklaşmak için atılan adımlar. Komutlar arasında
+ * BİRİKİR; yalnızca switch bırakılınca sıfırlanır (kısa komutlarla aşılamaz). */
+static volatile uint32_t g_lim_escape[2];
+static volatile uint8_t g_lim_blocked;     /* bit0=dir 0, bit1=dir 1: kaçış başarısız, o yön kilitli */
+static volatile uint8_t g_step_dir;        /* süren hareketin dir değeri */
+
 /* --- Encoder okuma durumu ------------------------------------------------
  * Timer'ın sayacı 16 bit (0..65535) ve dolunca başa dönüyor. Toplam mesafeyi
  * kaybetmemek için her okumada FARKI alıp 32 bitlik bir toplayıcıda biriktiriyoruz. */
@@ -316,6 +345,8 @@ static int32_t  encoder_to_micrometers(int32_t count);                 // ham sa
 static void     step_start(uint8_t dir, uint32_t count, uint32_t delay_us, uint32_t accel_steps);  // step motoru başlatır: yön + kaç adım + ne hızda + kaç adımda hızlan/yavaşla
 static uint32_t step_delay_for_remaining(uint32_t remaining);  // rampanın o anki fazına göre gecikme hesaplar
 static void     step_stop(void);                                              // step motoru anında durdurur
+static uint8_t  limit_blocks(uint8_t dir);                                    // bu yönde harekete engel var mı (0=yok, yoksa sebep kodu)
+static void     limit_tick(void);                                             // 1 ms'de bir: switch'leri okur, gerekirse motoru durdurur
 
 /* --- DC motor fonksiyonu --- */
 static uint16_t dc_duty_ticks(uint8_t speed_pct);       // 0-100 yüzdeyi timer CCR tık değerine çevirir
@@ -483,6 +514,9 @@ static void step_start(uint8_t dir, uint32_t count, uint32_t delay_us, uint32_t 
 
   step_stop();   /* önceki hareket varsa temizle */
 
+  g_step_dir     = dir;
+  g_lim_stop     = 0U;
+
   /* Yön pinini darbelerden ÖNCE ayarla, sürücünün okuması için 1 ms bekle */
   HAL_GPIO_WritePin(DIR_GPIO_Port, DIR_Pin, dir ? GPIO_PIN_SET : GPIO_PIN_RESET);
   HAL_Delay(1);
@@ -517,6 +551,64 @@ static void step_stop(void)
   g_step.remaining = 0;
   g_step.level     = 0;
   HAL_GPIO_WritePin(STEP_GPIO_Port, STEP_Pin, GPIO_PIN_RESET);
+}
+
+
+/* ==========================================================================
+ *  UÇ SWITCH'LERİ
+ * ========================================================================== */
+
+/* 0 = hareket serbest. Aksi halde sebep kodu (durumdaki "lstop" ile aynı). */
+static uint8_t limit_blocks(uint8_t dir)
+{
+  if (g_lim_active[LIM_BACK] && g_lim_active[LIM_FWD]) return 3U;  /* ikisi birden: kablo arızası */
+  if (g_lim_blocked & (1U << dir)) return 3U;
+  if (dir == LIM_FWD_DIR) {
+    return g_lim_active[LIM_FWD] ? 2U : 0U;
+  }
+  return g_lim_active[LIM_BACK] ? 1U : 0U;
+}
+
+/* SysTick'ten çağrılır: ana döngü seri gönderimde ~20 ms beklese de gecikmez. */
+static void limit_tick(void)
+{
+  static const uint16_t pins[2] = {LIM_BACK_Pin, LIM_FWD_Pin};
+  uint8_t newly[2] = {0U, 0U};
+
+  for (uint8_t i = 0U; i < 2U; i++) {
+    uint8_t high = (HAL_GPIO_ReadPin(LIM_GPIO_Port, pins[i]) == GPIO_PIN_SET) ? 1U : 0U;
+
+    if (high == g_lim_active[i]) {
+      g_lim_count[i] = 0U;
+      continue;
+    }
+    if (++g_lim_count[i] >= (high ? LIM_PRESS_MS : LIM_RELEASE_MS)) {
+      g_lim_active[i] = high;
+      g_lim_count[i]  = 0U;
+      newly[i]        = high;
+      if (!high) g_lim_escape[i] = 0U;
+    }
+  }
+
+  /* Her iki switch bırakılınca yön kilidi kalkar */
+  if (!g_lim_active[LIM_BACK] && !g_lim_active[LIM_FWD]) {
+    g_lim_blocked = 0U;
+  }
+
+  if (!g_step.running) return;
+
+  /* Hareket sırasında YENİ basılan her switch durdurur (yön ne olursa olsun) */
+  uint8_t reason = 0U;
+  if (newly[LIM_BACK]) reason = 1U;
+  if (newly[LIM_FWD])  reason = 2U;
+
+  /* Gidiş yönündeki switch basılıysa durdur */
+  if (reason == 0U) reason = limit_blocks(g_step_dir);
+
+  if (reason != 0U) {
+    g_lim_stop = reason;
+    step_stop();
+  }
 }
 
 
@@ -992,12 +1084,13 @@ static void uart_send(const char *s)
 
 static void send_status(void)
 {
-  char buf[240];   /* en kötü durum (tüm sayılar maksimum basamak) 193 karakter */
+  char buf[240];   /* en kötü durum (tüm sayılar maksimum basamak) 212 karakter */
 
   snprintf(buf, sizeof(buf),
            "{\"t\":%lu,\"e1\":%ld,\"e2\":%ld,\"um1\":%ld,\"um2\":%ld,"
            "\"remaining\":%lu,\"running\":%u,\"dc\":%u,\"dcSpeed\":%u,"
-           "\"rot\":%u,\"rdelay\":%lu,\"assist\":%u,\"adelay\":%lu}\r\n",
+           "\"rot\":%u,\"rdelay\":%lu,\"assist\":%u,\"adelay\":%lu,"
+           "\"lim\":%u,\"lstop\":%u}\r\n",
            (unsigned long)HAL_GetTick(),
            (long)g_enc1.total,
            (long)g_enc2.total,
@@ -1010,7 +1103,9 @@ static void send_status(void)
            (unsigned)g_rot.state,
            (unsigned long)((g_rot.state == 0U) ? 0U : g_rot.target_delay_us),
            (unsigned)g_assist.state,
-           (unsigned long)((g_assist.state == 0U) ? 0U : g_assist.target_delay_us));
+           (unsigned long)((g_assist.state == 0U) ? 0U : g_assist.target_delay_us),
+           (unsigned)(g_lim_active[LIM_BACK] | (g_lim_active[LIM_FWD] << 1)),  /* 1=geri, 2=ileri */
+           (unsigned)g_lim_stop);
 
   uart_send(buf);
 }
@@ -1045,6 +1140,12 @@ static void process_command(const char *line)
       return;
     }
     if (accel_i < 0) accel_i = 0;
+    uint8_t blocked = limit_blocks((uint8_t)(dir_i ? 1 : 0));
+    if (blocked != 0U) {
+      g_lim_stop = blocked;
+      uart_send("{\"err\":\"limit switch\"}\r\n");
+      return;
+    }
     step_start((uint8_t)(dir_i ? 1 : 0), (uint32_t)steps_i, (uint32_t)delay_i, (uint32_t)accel_i);
     uart_send("{\"ok\":\"step\"}\r\n");
   }
@@ -1711,10 +1812,23 @@ static void MX_GPIO_Init(void)
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
+  /* Uç switch girişleri: iç pull-up, NC kontak toprağa (bkz. LIM_* tanımları) */
+  GPIO_InitStruct.Pin = LIM_BACK_Pin|LIM_FWD_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(LIM_GPIO_Port, &GPIO_InitStruct);
+
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
+
+/* HAL'in weak 1 ms tick fonksiyonu: uç switch'leri burada okunur. */
+void HAL_IncTick(void)
+{
+  uwTick += (uint32_t)uwTickFreq;
+  limit_tick();
+}
 
 /* --------------------------------------------------------------------------
  * TIM14 kesmesi: step darbesini üreten yer (22-09-2026'dan önce TIM16'daydı).
@@ -1743,6 +1857,15 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
     if (g_step.remaining > 0U) {
       g_step.remaining--;
+    }
+
+    /* Uçtan kaçış sınırı: arkadaki switch bu kadar adımda bırakmıyorsa dur */
+    uint8_t behind = (g_step_dir == LIM_FWD_DIR) ? LIM_BACK : LIM_FWD;
+    if (g_lim_active[behind] && (++g_lim_escape[behind] >= LIM_ESCAPE_STEPS)) {
+      g_lim_blocked |= (uint8_t)(1U << g_step_dir);
+      g_lim_stop = 3U;
+      step_stop();
+      return;
     }
     if (g_step.remaining == 0U) {
       g_step.running = 0U;

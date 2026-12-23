@@ -25,11 +25,11 @@ class TestOldFileWithoutNewFields:
     def test_old_json_missing_new_fields_falls_back_to_defaults(self, isolated_motion_params_config):
         # NEMA17 öncesi yazılmış dosya: sadece eski 4 alan var
         isolated_motion_params_config.write_text(
-            json.dumps({"D_drive_mm": 50.0, "D_wheel_dc_mm": 50.0, "D_rod_mm": 12.0, "RPM_MAX_NOLOAD": 80.0}),
+            json.dumps({"screw_lead_mm": 50.0, "D_wheel_dc_mm": 50.0, "D_rod_mm": 12.0, "RPM_MAX_NOLOAD": 80.0}),
             encoding="utf-8",
         )
         params = motion_params.get_params()
-        assert params["D_drive_mm"] == 50.0
+        assert params["screw_lead_mm"] == 50.0
         assert params["D_rod_mm"] == 12.0
         assert params["D_wheel_rot_mm"] == 52.0
         assert params["ROT_PPR"] == 3200

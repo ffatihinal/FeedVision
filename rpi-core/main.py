@@ -1259,7 +1259,7 @@ async def _vision_raw_log_loop():
 
 class MotionParamsPayload(BaseModel):
     # allow_inf_nan=False: sonsuz/NaN çap kaydedilirse sonraki tüm hız hesapları bozulur (422).
-    D_drive_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    screw_lead_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     D_wheel_dc_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     D_rod_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     RPM_MAX_NOLOAD: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -1313,8 +1313,8 @@ def get_motion_limits():
     params = motion_params.get_params()
     return {
         "limits": {
-            "step_mms": motion_calc.step_speed_limits_mms(params["D_drive_mm"]),
-            "distance_mm": motion_calc.step_distance_limits_mm(params["D_drive_mm"]),
+            "step_mms": motion_calc.step_speed_limits_mms(params["screw_lead_mm"]),
+            "distance_mm": motion_calc.step_distance_limits_mm(params["screw_lead_mm"]),
             "assist_mms": motion_calc.assist_speed_limits_mms(params["D_wheel_assist_mm"], params["ASSIST_PPR"]),
             "rot_rpm": motion_calc.rot_rpm_limits(params["D_wheel_rot_mm"], params["D_rod_mm"], params["ROT_PPR"]),
             "dc_rpm": motion_calc.dc_rpm_limits(params["D_wheel_dc_mm"], params["D_rod_mm"], params["RPM_MAX_NOLOAD"]),
@@ -1870,6 +1870,19 @@ def _resolve_aux_selection(c: "FeedStartCommand") -> dict:
     }
 
 
+def _limit_block_reason(status: dict, step_dir: int) -> str | None:
+    """Basılı uç switch bu yöne hareketi engelliyorsa operatöre gösterilecek metin.
+    Asıl koruma firmware'dedir; bu kontrol reddi motor HATASI saymadan önce bildirir."""
+    lim = (status or {}).get("lim") or 0
+    if lim == 3:
+        return "İki uç switch birden basılı: switch kablolarını kontrol edin."
+    if step_dir == 0 and lim & 2:
+        return "İleri uçtasınız: yalnızca geri hareket edilebilir."
+    if step_dir == 1 and lim & 1:
+        return "Geri uçtasınız: yalnızca ileri hareket edilebilir."
+    return None
+
+
 @app.post("/motor/feed-start")
 def motor_feed_start(c: FeedStartCommand):
     """Besleme Başlat. NEMA23 (step: mm/s + mm + mm/s²) HER ZAMAN çalışır;
@@ -1900,13 +1913,17 @@ def motor_feed_start(c: FeedStartCommand):
         raise HTTPException(status_code=400, detail=f"dir 0 (ileri) veya 1 (geri) olmalı ({c.dir} geçersiz)")
     sel = _resolve_aux_selection(c)
 
+    blocked = _limit_block_reason(bridge.get_status(), c.dir)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+
     params = motion_params.get_params()
     errors: list[str] = []
 
     step_calc = None
     try:
         step_calc = motion_calc.compute_step_command(
-            speed_mms=c.speed_mms, distance_mm=c.distance_mm, accel_mms2=c.accel_mms2, d_drive_mm=params["D_drive_mm"]
+            speed_mms=c.speed_mms, distance_mm=c.distance_mm, accel_mms2=c.accel_mms2, screw_lead_mm=params["screw_lead_mm"]
         )
     except ValueError as e:
         errors.append(f"Step dönüşüm hatası: {e}")

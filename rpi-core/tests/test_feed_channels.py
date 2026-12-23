@@ -230,7 +230,7 @@ class TestFeedStartFiveCombinations:
     def test_nema23_command_matches_existing_step_math(self, api):
         client, bridge = api
         assert _feed(client, speed_mms=5.0, distance_mm=100.0, accel_mms2=50.0, **COMBOS["only_nema23"][0]).status_code == 200
-        assert bridge.sent_commands[0] == {"cmd": "step", "dir": 0, "delay": 1276, "steps": 15671, "accel": 23}
+        assert bridge.sent_commands[0] == {"cmd": "step", "dir": 0, "delay": 312, "steps": 64000, "accel": 156}
 
 
 # --------------------------------------------------------------------------
@@ -665,7 +665,7 @@ class TestMotionParamsAndLimitsEndpoints:
         client, _ = api
         assert client.post("/motion-params", json=body).status_code == 422
 
-    @pytest.mark.parametrize("field", ["D_wheel_assist_mm", "D_drive_mm", "D_rod_mm", "RPM_MAX_NOLOAD", "D_wheel_rot_mm", "D_wheel_dc_mm"])
+    @pytest.mark.parametrize("field", ["D_wheel_assist_mm", "screw_lead_mm", "D_rod_mm", "RPM_MAX_NOLOAD", "D_wheel_rot_mm", "D_wheel_dc_mm"])
     def test_infinity_diameters_rejected_4xx(self, api, field):
         client, _ = api
         r = client.post("/motion-params", content='{"%s":Infinity}' % field, headers={"Content-Type": "application/json"})
@@ -677,7 +677,7 @@ class TestMotionParamsAndLimitsEndpoints:
         assert lim["assist_mms"] == {"min": 0.213, "max": 127.627}
         assert lim["rot_rpm"] == {"min": 1.626, "max": 975.0}
         assert lim["dc_rpm"] == {"min": 5.2, "max": 520.0}
-        assert lim["step_mms"] == {"min": 0.107, "max": 319.068}
+        assert lim["step_mms"] == {"min": 0.027, "max": 78.125}
         assert lim["distance_mm"]["max"] == 100000
 
     def test_limits_follow_admin_parameters(self, api):
@@ -1347,14 +1347,14 @@ class TestFailSafeTimeoutCoversRamp:
         assert old_formula_would_have_cut > 20  # test gerçekten eski hatayı yakalıyor (mutant ölür)
 
     def test_tester_example_50mms_300mm_accel5(self):
-        sc = motion_calc.compute_step_command(50.0, 300.0, 5.0, 52.0)
+        sc = motion_calc.compute_step_command(50.0, 300.0, 5.0, 5.0)
         real = _firmware_step_duration_s(sc["steps"], sc["delay_us"], sc["accel_steps"])
         assert real > 23  # eski fail-safe (6*3+5=23 sn) sağlıklı beslemeyi keserdi
         assert main._feed_fail_safe_timeout_s(sc) > real
 
     def test_without_accel_estimate_equals_distance_over_speed(self):
-        sc = motion_calc.compute_step_command(5.0, 100.0, 0.0, 52.0)
-        assert motion_calc.estimate_step_duration_s(sc["steps"], sc["delay_us"], sc["accel_steps"]) == pytest.approx(20.0, rel=1e-3)
+        sc = motion_calc.compute_step_command(5.0, 100.0, 0.0, 5.0)
+        assert motion_calc.estimate_step_duration_s(sc["steps"], sc["delay_us"], sc["accel_steps"]) == pytest.approx(20.0, rel=2e-3)
 
     def test_feed_start_passes_ramp_aware_timeout_to_the_watcher(self, api, monkeypatch):
         client, bridge = api
@@ -1586,3 +1586,23 @@ class TestStopCommandsNeverTriggerFault:
         bridge.stop_fail = "write_error"
         r = client.post("/motor/stop-all")
         assert r.status_code == 200 and len(r.json()["results"]) == 4
+
+
+class TestFeedStartLimitSwitch:
+    """Basılı uç switch yönüne besleme 409 ile reddedilir, hiçbir komut gitmez."""
+
+    @pytest.mark.parametrize("lim,step_dir", [(2, 0), (1, 1), (3, 0), (3, 1)])
+    def test_blocked_direction_sends_nothing(self, api, monkeypatch, lim, step_dir):
+        client, bridge = api
+        monkeypatch.setattr(bridge, "get_status", lambda: {"lim": lim, "running": 0, "remaining": 0})
+        r = _feed(client, dir=step_dir, **COMBOS["only_nema23"][0])
+        assert r.status_code == 409, r.text
+        assert bridge.sent_commands == []
+
+    @pytest.mark.parametrize("lim,step_dir", [(2, 1), (1, 0), (0, 0)])
+    def test_free_direction_is_accepted(self, api, monkeypatch, lim, step_dir):
+        client, bridge = api
+        monkeypatch.setattr(bridge, "get_status", lambda: {"lim": lim, "running": 0, "remaining": 0})
+        r = _feed(client, dir=step_dir, **COMBOS["only_nema23"][0])
+        assert r.status_code == 200, r.text
+        assert bridge.sent_commands[0]["cmd"] == "step"

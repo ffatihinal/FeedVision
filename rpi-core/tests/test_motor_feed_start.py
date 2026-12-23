@@ -225,7 +225,7 @@ class TestSuccessPath:
     def test_success_sends_step_then_dc_with_expected_converted_values(self, isolated_motion_params_config, monkeypatch, blocking_watcher):
         fake_bridge = FakeBridge(step_ok=True)
         monkeypatch.setattr(main, "bridge", fake_bridge)
-        # speed=5, distance=100, accel=50, D_drive=52 (varsayılan) -> steps=15671, delay_us=1276, accel_steps=23
+        # speed=5, distance=100, accel=50, vida adımı 5 (varsayılan) -> steps=64000, delay_us=312, accel_steps=156
         # rpm=10, D_wheel_dc=52, D_rod=10, RPM_MAX_NOLOAD=100 (varsayılan) -> duty=2
         cmd = _valid_command(dir=1, speed_mms=5.0, distance_mm=100.0, accel_mms2=50.0, dc_dir="forward", rpm=10.0)
 
@@ -237,23 +237,23 @@ class TestSuccessPath:
 
         assert result["success"] is True
         assert result["step_calc"] == {
-            "steps": 15671,
-            "delay_us": 1276,
-            "accel_steps": 23,
-            "mm_per_step": pytest.approx(0.006381360077604268),
-            "speed_pct_of_max": pytest.approx(1.5670640550586619),
+            "steps": 64000,
+            "delay_us": 312,
+            "accel_steps": 156,
+            "mm_per_step": pytest.approx(0.0015625),
+            "speed_pct_of_max": pytest.approx(6.4),
         }
         assert result["dc_calc"]["duty"] == 2
 
         assert len(fake_bridge.sent_commands) == 2
         step_cmd, dc_cmd = fake_bridge.sent_commands
-        assert step_cmd == {"cmd": "step", "dir": 1, "delay": 1276, "steps": 15671, "accel": 23}
+        assert step_cmd == {"cmd": "step", "dir": 1, "delay": 312, "steps": 64000, "accel": 156}
         assert dc_cmd == {"cmd": "dc", "dir": "forward", "speed": 2}
 
     def test_success_spawns_watcher_with_expected_max_wait(self, isolated_motion_params_config, monkeypatch, blocking_watcher):
         fake_bridge = FakeBridge(step_ok=True)
         monkeypatch.setattr(main, "bridge", fake_bridge)
-        cmd = _valid_command(speed_mms=5.0, distance_mm=100.0)  # firmware gerçek süresi (rampa dahil) 20.0128s -> *3+5 = 65.04s
+        cmd = _valid_command(speed_mms=5.0, distance_mm=100.0)  # firmware gerçek süresi (rampa dahil) 20.2313s -> *3+5 = 65.69s
 
         async def run():
             main._main_event_loop = asyncio.get_running_loop()  # bkz. _reset_main_event_loop
@@ -272,7 +272,7 @@ class TestSuccessPath:
 
         asyncio.run(run())
         # (21-10-2026: tahmin artık rampa dahil firmware süresi; eskiden distance/speed=20s -> 65.0 idi)
-        assert blocking_watcher == [pytest.approx(65.04, abs=0.01)]
+        assert blocking_watcher == [pytest.approx(65.69, abs=0.01)]
 
     def test_short_move_clamps_to_minimum_wait_timeout(self, isolated_motion_params_config, monkeypatch, blocking_watcher):
         fake_bridge = FakeBridge(step_ok=True)
@@ -334,10 +334,10 @@ class TestSuccessPath:
         asyncio.run(run())
         # İlk task'ın gövdesi Python sürümüne göre 0 ya da 1 kez çalışmış
         # olabilir (yukarıdaki not), ikinci task'ın gövdesi HER ZAMAN tam
-        # bir kez çalışır — yani liste 1 ya da 2 elemanlı ve hepsi ~65.04 olmalı,
+        # bir kez çalışır — yani liste 1 ya da 2 elemanlı ve hepsi ~65.69 olmalı,
         # başka hiçbir değer/uzunluk kabul edilemez.
         assert len(blocking_watcher) in (1, 2)
-        assert all(v == pytest.approx(65.04, abs=0.01) for v in blocking_watcher)
+        assert all(v == pytest.approx(65.69, abs=0.01) for v in blocking_watcher)
 
 
 class TestSyncWatcherAlwaysStopsDc:
@@ -543,3 +543,13 @@ class TestFeedStartRealHttpDispatch:
             time.sleep(0.05)
 
         assert {"cmd": "dc", "dir": "stop"} in fake_bridge.sent_commands
+
+
+@pytest.mark.parametrize(
+    "lim,step_dir,blocked",
+    [(0, 0, False), (2, 0, True), (2, 1, False), (1, 1, True), (1, 0, False), (3, 0, True), (3, 1, True)],
+)
+def test_limit_block_reason(lim, step_dir, blocked):
+    import main
+
+    assert (main._limit_block_reason({"lim": lim}, step_dir) is not None) is blocked

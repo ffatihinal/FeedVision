@@ -438,16 +438,18 @@
          hareket halindeyken devre dışı bırakılıyor (bkz. renderStatus). -->
     <div id="running-warning" class="running-warning">⚠ Step motor şu an hareket halinde — yeni komut gönderilemez, bitmesini bekleyin ya da Durdur'a basın.</div>
 
-    <div class="row-group">
+    <div class="row-group" id="dc-speed-row">
       <label for="dc-speed">Hız: <span id="dc-speed-val">100</span>%</label>
       <input type="range" id="dc-speed" min="0" max="100" step="1" value="100"
         oninput="document.getElementById('dc-speed-val').textContent = this.value">
     </div>
     <div class="row-group">
-      <label>DC motor:</label>
-      <button onclick="sendDc('forward', 'Saat Yönü')">Saat Yönü</button>
-      <button onclick="sendDc('backward', 'Saat Yönünün Tersi')">Saat Yönünün Tersi</button>
-      <button data-no-drag-scroll onclick="sendDc('stop', 'Dur')">Dur</button>
+      <span id="dc-buttons">
+        <label>DC motor:</label>
+        <button onclick="sendDc('forward', 'Saat Yönü')">Saat Yönü</button>
+        <button onclick="sendDc('backward', 'Saat Yönünün Tersi')">Saat Yönünün Tersi</button>
+        <button data-no-drag-scroll onclick="sendDc('stop', 'Dur')">Dur</button>
+      </span>
       <button onclick="resetEncoders()">Encoder Sıfırla</button>
     </div>
 
@@ -490,19 +492,19 @@
     </div>
   </div>
 
-  <!-- Hareket Parametreleri (23-09-2026 eklendi) — D_drive/D_wheel_dc/D_rod/
+  <!-- Hareket Parametreleri (23-09-2026 eklendi) — vida adımı/D_wheel_dc/D_rod/
        RPM_MAX_NOLOAD artık sadece görsel (aşağıdaki "Hareket Analizi"
        grafiklerindeki tarayıcı-localStorage teker çapları GİBİ) değil,
        "Besleme Başlat" panelinin GERÇEK komut hesaplamasında kullanılıyor
        (bkz. POST /motion-params, motion_params.py) — bu yüzden server-side,
        Admin panelinden düzenlenir. Aşağıdaki "Motor Teker Çapı" (wheel-motor)
        ile KARIŞTIRILMASIN: o SADECE bu sayfadaki teorik grafiği besliyor,
-       D_drive_mm ise gerçek motor komutunu. -->
+       screw_lead_mm ise gerçek motor komutunu. -->
   <div class="panel">
     <h2>Hareket Parametreleri (Besleme Başlat için)</h2>
     <div class="row-group">
-      <label>Tahrik Teker Çapı D_drive (mm):</label>
-      <input id="mp-d-drive" type="number" min="0.1" step="0.01" oninput="saveMotionParam('D_drive_mm', this.value)">
+      <label>Vida Adımı (mm/tur):</label>
+      <input id="mp-d-drive" type="number" min="0.1" step="0.01" oninput="saveMotionParam('screw_lead_mm', this.value)">
       <label>DC Sürtünme Teker Çapı D_wheel_dc (mm):</label>
       <input id="mp-d-wheel-dc" type="number" min="0.1" step="0.01" oninput="saveMotionParam('D_wheel_dc_mm', this.value)">
       <label>Besleme Çubuğu Çapı D_rod (mm):</label>
@@ -547,7 +549,7 @@
       <label style="font-size:13px;color:#ffb300;font-weight:700">⚠ ASSIST_PPR, 2. TB6600 üzerindeki S1-S3 DIP ayarıyla aynı olmalı. Yardımcı çift hızı mm/s (çubuk yüzey hızı); tekerlek çapı sahada ölçülüp girilmeli (varsayılan 13 mm tahmin).</label>
     </div>
     <div class="row-group" style="margin-top:-8px">
-      <label style="font-size:12.5px;color:#e0a800">⚠ Varsayılanlar (52/52/10mm, 100 RPM, NEMA17 teker 52mm) TAHMİN — D_drive/D_wheel_dc/D_wheel_rot sahada teyit edilecek, RPM_MAX_NOLOAD %100 duty'de arayüzdeki encoder hızından (Hareket Analizi) okunup güncellenecek. Hız kutularının izinli aralığı bu parametrelerden hesaplanır.</label>
+      <label style="font-size:12.5px;color:#e0a800">⚠ Varsayılanlar (52/52/10mm, 100 RPM, NEMA17 teker 52mm) TAHMİN — vida adımı/D_wheel_dc/D_wheel_rot sahada teyit edilecek, RPM_MAX_NOLOAD %100 duty'de arayüzdeki encoder hızından (Hareket Analizi) okunup güncellenecek. Hız kutularının izinli aralığı bu parametrelerden hesaplanır.</label>
     </div>
     <div id="motion-params-save-status"></div>
   </div>
@@ -2905,7 +2907,7 @@
     // Besleme Başlat gönderimi/doğrulaması shared.js'te (sendFeedStart, Operatör ile ortak).
     // Başarılı olunca shared.js bu kancayı çağırır: Hareket Analizi grafiklerini de gerçek
     // gönderilen step komutuyla güncelle — ham "Step At" panelinin yaptığı gibi. NOT: grafik
-    // hâlâ "Motor Teker Çapı" (wheel-motor, localStorage) girişini kullanıyor — bu, D_drive_mm
+    // hâlâ "Motor Teker Çapı" (wheel-motor, localStorage) girişini kullanıyor — bu, screw_lead_mm
     // (server-side, gerçek komut hesabında kullanılan) ile AYNI fiziksel ölçü ama AYRI bir
     // alan; ikisini elle senkron tutmak gerekiyor (23-09-2026, bilinen sınırlama).
     function onFeedStartSuccess(data) {
@@ -2913,7 +2915,7 @@
       onStepSent({ steps: sc.steps, delay: sc.delay_us, accel: sc.accel_steps });
     }
 
-    // --- Hareket Parametreleri (23-09-2026) — D_drive_mm/D_wheel_dc_mm/
+    // --- Hareket Parametreleri (23-09-2026) — screw_lead_mm/D_wheel_dc_mm/
     // D_rod_mm/RPM_MAX_NOLOAD server-side'da (bkz. motion_params.py). Sayfa
     // açılışında GET /motion-params ile yüklenir, her input değişikliğinde
     // (debounce'suz — roi/rules panelleriyle aynı basit desen, saha
@@ -2923,7 +2925,7 @@
       try {
         const r = await fetch("/motion-params");
         const data = await r.json();
-        document.getElementById("mp-d-drive").value = data.params.D_drive_mm;
+        document.getElementById("mp-d-drive").value = data.params.screw_lead_mm;
         document.getElementById("mp-d-wheel-dc").value = data.params.D_wheel_dc_mm;
         document.getElementById("mp-d-rod").value = data.params.D_rod_mm;
         document.getElementById("mp-rpm-max-noload").value = data.params.RPM_MAX_NOLOAD;
@@ -3120,14 +3122,9 @@
     //  yakalamak için — tam dünkü NEMA23 teşhisinin sistemleştirilmiş hali.
     // ==========================================================================
 
-    // Mikroadım kararı (23-09-2026): DM556 DIP switch SW5=OFF,SW6=OFF,SW7=OFF,
-    // SW8=ON = 1/128 mikroadım (Fatih sahada fiziksel ayarlayacak) — bu artık
-    // TÜM step darbelerini etkiliyor (hem ham "Step At" hem "Besleme Başlat"),
-    // 200 adım/tur×128 = 25600 mikroadım/tur (bkz. rpi-core/motion_calc.py
-    // STEPS_PER_REV — İKİ TARAF DA aynı sabitle güncel tutulmalı). ÖNCEKİ
-    // değer (1.8°, mikroadımsız 200 adım/tur) DIP switch'ler fiziksel olarak
-    // ayarlanınca bu grafiği 128x yanlış gösterirdi — düzeltildi.
-    const STEPS_PER_REV = 25600;
+    // DM556 DIP: SW5=ON,SW6=ON,SW7=OFF,SW8=ON = 3200 darbe/tur (bkz.
+    // rpi-core/motion_calc.py STEPS_PER_REV; iki taraf aynı olmalı).
+    const STEPS_PER_REV = 3200;
     const STEP_ANGLE_DEG = 360 / STEPS_PER_REV;
     const ENC_COUNTS_PER_REV = 600 * 4;  // ENC_PPR * ENC_EDGE_MULTIPLIER (mikroadımdan bağımsız, ayrı bir sensör)
 

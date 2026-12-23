@@ -454,6 +454,11 @@ function feedPanelHtml() {
       <button data-no-drag-scroll id="feed-start-stop-btn" onclick="stopAllMotors()">Dur</button>
     </div>
     <div id="feed-start-result"></div>
+    <div class="fv-chips">
+      <span class="fv-chip" id="chip-lim-back">Geri uç switch: —</span>
+      <span class="fv-chip" id="chip-lim-fwd">İleri uç switch: —</span>
+    </div>
+    <div class="fv-note" id="limit-message"></div>
     <div class="fv-lamp-row">
       <div id="motion-lamp" class="fv-lamp fv-lamp-idle"></div>
       <div>
@@ -562,6 +567,51 @@ function pairPanelHtml(kind) {
   `;
 }
 
+// Vidalı mil kurulumunda yardımcı çift, rotasyon çifti ve DC motor takılı değil:
+// kontrolleri gizlenir ve kutucukları kapalı tutulur. Geri getirmek için true yap.
+const SHOW_LEGACY_MOTORS = false;
+
+function hideLegacyMotorControls() {
+  if (SHOW_LEGACY_MOTORS) return;
+  for (const id of ["feed-use-assist", "feed-use-rot", "feed-use-dc"]) {
+    const box = elById(id);
+    if (box) box.checked = false;
+  }
+  const parts = [
+    elById("assist-panel"), elById("rot-panel"), elById("dc-panel"), elById("dc-speed-row"), elById("dc-buttons"), elById("feed-presets"),
+    elById("chip-assist") && elById("chip-assist").parentElement,
+    document.querySelector(".fv-motor-grid"),
+  ];
+  if (elById("feed-presets")) parts.push(elById("feed-presets").previousElementSibling);
+  for (const el of parts) {
+    if (el) el.style.display = "none";
+  }
+}
+
+// Uç switch durumu (firmware "lim": 1=geri, 2=ileri, 3=ikisi; "lstop": son duruş sebebi).
+const LIMIT_STOP_TEXT = {
+  1: "Geri uca gelindi, motor durdu.",
+  2: "İleri uca gelindi, motor durdu.",
+  3: "Uç switch arızası: kabloları, switch'leri ve motor yönünü kontrol edin.",
+};
+
+function renderLimitStatus(status) {
+  const message = elById("limit-message");
+  if (!message) return;
+  const known = !!status && status.lim !== undefined;
+  for (const [id, name, bit] of [["chip-lim-back", "Geri uç switch", 1], ["chip-lim-fwd", "İleri uç switch", 2]]) {
+    const el = elById(id);
+    const pressed = known && !!(status.lim & bit);
+    el.textContent = `${name}: ${known ? (pressed ? "BASILI" : "serbest") : "—"}`;
+    el.classList.toggle("on", pressed);
+  }
+  if (!known) {
+    message.textContent = status && status.t !== undefined ? "⚠ Kart eski yazılımda: uç switch koruması YOK." : "";
+  } else {
+    message.textContent = status.lim === 3 ? LIMIT_STOP_TEXT[3] : (LIMIT_STOP_TEXT[status.lstop] || "");
+  }
+}
+
 // Sayfa açılışında çağrılır: ortak panelleri yerleştirir, son seçimi geri yükler, izinli aralıkları çeker.
 function initControlPanels() {
   injectSharedStyles();
@@ -579,6 +629,7 @@ function initControlPanels() {
       if (el && el.type !== "checkbox") el.addEventListener("change", saveFeedPanelState);
     }
   }
+  hideLegacyMotorControls();
   loadMotionLimits();
 }
 
@@ -858,6 +909,7 @@ function renderLiveMotorViews(data) {
   renderPairStatuses(data.status);
   renderMotionLamp(data.motion);
   renderAuxChips(data.status);
+  renderLimitStatus(data.status);
   renderFaultBanner(data.motion && data.motion.fault);
 }
 

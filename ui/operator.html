@@ -15,7 +15,7 @@
   Not (bilinen sınırlama): Encoder mm dönüşümü için teker çapı (Admin'de
   girilir) tarayıcının localStorage'ında tutuluyor — aynı cihaz/tarayıcıda
   açılmazsa 40mm varsayılanına düşer (bkz. admin.html'deki aynı not). Bu,
-  aşağıdaki Besleme Başlat panelinin kullandığı D_drive_mm/D_wheel_dc_mm/
+  aşağıdaki Besleme Başlat panelinin kullandığı screw_lead_mm/D_wheel_dc_mm/
   D_rod_mm/RPM_MAX_NOLOAD'dan (server-side, Admin'de düzenlenir) AYRI —
   ikisi farklı amaçlara hizmet ediyor (biri sadece görsel grafik, diğeri
   gerçek komut hesaplaması).
@@ -204,7 +204,7 @@
   </div>
 
   <!-- 6) DC motor kontrolü -->
-  <div class="panel">
+  <div class="panel" id="dc-panel">
     <h2>DC Motor</h2>
     <div class="row-group">
       <label for="dc-speed">Hız: <span id="dc-speed-val">100</span>%</label>

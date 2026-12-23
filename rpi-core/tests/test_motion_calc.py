@@ -3,11 +3,9 @@ FeedVision — motion_calc.py testleri (bilinen giriş/çıkış çiftleri + sı
 değerler). Dosya-IO yok, saf matematik — fixture gerekmiyor.
 
 Beklenen sayılar main.c sabitleriyle (STEP_MIN_DELAY_US=20, STEP_MAX_DELAY_US=
-60000, STEP_RAMP_START_DELAY_US=2000) ve STEPS_PER_REV=25600 ile elle/python
+60000, STEP_RAMP_START_DELAY_US=2000) ve STEPS_PER_REV=3200 ile elle/python
 ile önceden hesaplanıp buraya sabit olarak gömüldü (23-09-2026).
 """
-
-import math
 
 import pytest
 
@@ -15,110 +13,70 @@ import motion_calc
 
 
 class TestMmPerStep:
-    def test_known_value_d52(self):
-        # pi * 52 / 25600
-        assert motion_calc.mm_per_step(52.0) == pytest.approx(0.006381360077604268)
+    def test_known_value_screw_5mm(self):
+        assert motion_calc.mm_per_step(5.0) == pytest.approx(0.0015625)
 
-    def test_scales_linearly_with_diameter(self):
-        assert motion_calc.mm_per_step(104.0) == pytest.approx(2 * motion_calc.mm_per_step(52.0))
+    def test_scales_linearly_with_lead(self):
+        assert motion_calc.mm_per_step(10.0) == pytest.approx(2 * motion_calc.mm_per_step(5.0))
+
+
+def _step(speed=1.0, distance=50.0, accel=0.0, lead=5.0):
+    return motion_calc.compute_step_command(speed_mms=speed, distance_mm=distance, accel_mms2=accel, screw_lead_mm=lead)
 
 
 class TestComputeStepCommand:
-    def test_known_pair_speed5_distance100_accel50(self):
-        # Python ile önceden hesaplandı (D_drive=52mm): steps=15671, delay_us=1276, accel_steps=23
-        result = motion_calc.compute_step_command(speed_mms=5.0, distance_mm=100.0, accel_mms2=50.0, d_drive_mm=52.0)
-        assert result["steps"] == 15671
-        assert result["delay_us"] == 1276
-        assert result["accel_steps"] == 23
+    def test_known_pair_speed5_distance100_accel10(self):
+        result = _step(speed=5.0, distance=100.0, accel=10.0)
+        assert result["steps"] == 64000
+        assert result["delay_us"] == 312
+        assert result["accel_steps"] == 780
 
     def test_speed_below_jumpstart_has_zero_accel_steps(self):
-        # v_jumpstart ~3.19 mm/s (D=52) — 1 mm/s bunun altında, accel_mms2
-        # verilse bile firmware zaten rampasız/direkt başlıyor demek.
-        result = motion_calc.compute_step_command(speed_mms=1.0, distance_mm=50.0, accel_mms2=50.0, d_drive_mm=52.0)
-        assert result["steps"] == 7835
-        assert result["delay_us"] == 6381
+        # v_jumpstart = 0.78125 mm/s (5 mm vida)
+        result = _step(speed=0.5, accel=50.0)
+        assert result["steps"] == 32000
+        assert result["delay_us"] == 3125
         assert result["accel_steps"] == 0
 
-    def test_zero_accel_means_no_ramp(self):
-        result = motion_calc.compute_step_command(speed_mms=5.0, distance_mm=100.0, accel_mms2=0.0, d_drive_mm=52.0)
-        assert result["accel_steps"] == 0
-
-    def test_negative_accel_means_no_ramp(self):
-        result = motion_calc.compute_step_command(speed_mms=5.0, distance_mm=100.0, accel_mms2=-1.0, d_drive_mm=52.0)
-        assert result["accel_steps"] == 0
+    @pytest.mark.parametrize("accel", [0.0, -1.0])
+    def test_non_positive_accel_means_no_ramp(self, accel):
+        assert _step(speed=5.0, accel=accel)["accel_steps"] == 0
 
     def test_accel_steps_clamped_to_half_of_steps(self):
-        # Çok küçük bir mesafe + çok yüksek hedef ivme: accel_steps ham
-        # formülle steps/2'den büyük çıkmalı, floor(steps/2)'ye kırpılmalı.
-        result = motion_calc.compute_step_command(speed_mms=5.0, distance_mm=0.1, accel_mms2=0.001, d_drive_mm=52.0)
+        result = _step(speed=5.0, distance=0.1, accel=0.001)
         assert result["accel_steps"] <= result["steps"] // 2
 
-    def test_speed_at_min_boundary_is_accepted(self):
-        # min_speed ~0.10635600129340446 mm/s (delay_us tam 60000'e denk gelir)
-        result = motion_calc.compute_step_command(speed_mms=0.10635600129340446, distance_mm=10.0, accel_mms2=0.0, d_drive_mm=52.0)
-        assert result["delay_us"] == 60000
+    def test_speed_boundaries(self):
+        min_speed = 1_000_000 * 0.0015625 / motion_calc.STEP_MAX_DELAY_US
+        assert _step(speed=min_speed, distance=10.0)["delay_us"] == 60000
+        assert _step(speed=78.125)["delay_us"] == 20
 
-    def test_speed_just_below_min_boundary_rejected(self):
+    @pytest.mark.parametrize("speed", [0.01, 100.0])
+    def test_speed_outside_range_rejected(self, speed):
         with pytest.raises(ValueError, match="aralığın dışında"):
-            motion_calc.compute_step_command(speed_mms=0.05, distance_mm=10.0, accel_mms2=0.0, d_drive_mm=52.0)
+            _step(speed=speed, distance=10.0)
 
-    def test_speed_at_max_boundary_is_accepted(self):
-        # max_speed ~319.0680038802134 mm/s (delay_us tam 20'ye denk gelir)
-        result = motion_calc.compute_step_command(speed_mms=319.0680038802134, distance_mm=1000.0, accel_mms2=0.0, d_drive_mm=52.0)
-        assert result["delay_us"] == 20
-
-    def test_speed_above_max_boundary_rejected(self):
-        with pytest.raises(ValueError, match="aralığın dışında"):
-            motion_calc.compute_step_command(speed_mms=1000.0, distance_mm=10.0, accel_mms2=0.0, d_drive_mm=52.0)
-
-    def test_zero_speed_rejected(self):
+    @pytest.mark.parametrize("speed", [0.0, -5.0])
+    def test_non_positive_speed_rejected(self, speed):
         with pytest.raises(ValueError, match="Hız"):
-            motion_calc.compute_step_command(speed_mms=0.0, distance_mm=10.0, accel_mms2=0.0, d_drive_mm=52.0)
+            _step(speed=speed)
 
-    def test_negative_speed_rejected(self):
-        with pytest.raises(ValueError, match="Hız"):
-            motion_calc.compute_step_command(speed_mms=-5.0, distance_mm=10.0, accel_mms2=0.0, d_drive_mm=52.0)
-
-    def test_zero_distance_rejected(self):
+    @pytest.mark.parametrize("distance", [0.0, -1.0])
+    def test_non_positive_distance_rejected(self, distance):
         with pytest.raises(ValueError, match="Mesafe"):
-            motion_calc.compute_step_command(speed_mms=5.0, distance_mm=0.0, accel_mms2=0.0, d_drive_mm=52.0)
+            _step(distance=distance)
 
-    def test_negative_distance_rejected(self):
-        with pytest.raises(ValueError, match="Mesafe"):
-            motion_calc.compute_step_command(speed_mms=5.0, distance_mm=-1.0, accel_mms2=0.0, d_drive_mm=52.0)
-
-    def test_zero_wheel_diameter_rejected(self):
-        with pytest.raises(ValueError, match="çapı"):
-            motion_calc.compute_step_command(speed_mms=5.0, distance_mm=10.0, accel_mms2=0.0, d_drive_mm=0.0)
+    def test_zero_lead_rejected(self):
+        with pytest.raises(ValueError, match="Vida adımı"):
+            _step(lead=0.0)
 
     def test_tiny_distance_rejected_when_below_one_microstep(self):
-        # mm_per_step(52) ~0.00638mm — 0.0001mm bunun altında, round() 0 verir.
         with pytest.raises(ValueError, match="çok küçük"):
-            motion_calc.compute_step_command(speed_mms=1.0, distance_mm=0.0001, accel_mms2=0.0, d_drive_mm=52.0)
+            _step(distance=0.0001)
 
-    def test_speed_pct_of_max_known_pair(self):
-        # D=52, speed=5mm/s -> max_speed~319.068 mm/s (delay_us=STEP_MIN_DELAY_US'te) -> %1.567
-        result = motion_calc.compute_step_command(speed_mms=5.0, distance_mm=100.0, accel_mms2=0.0, d_drive_mm=52.0)
-        assert result["speed_pct_of_max"] == pytest.approx(1.5670640550586619)
-
-    def test_speed_pct_of_max_at_top_speed_is_100(self):
-        result = motion_calc.compute_step_command(speed_mms=319.0680038802134, distance_mm=1000.0, accel_mms2=0.0, d_drive_mm=52.0)
-        assert result["speed_pct_of_max"] == pytest.approx(100.0)
-
-    def test_speed_pct_of_max_independent_of_wheel_diameter_for_same_ratio(self):
-        # mm_per_step orantısal büyüdüğünden speed_pct_of_max sadece speed_mms/max_speed
-        # oranına bağlı — teker çapı 10x büyüse de aynı orantılı hızda aynı yüzdeyi vermeli.
-        result = motion_calc.compute_step_command(speed_mms=50.0, distance_mm=1000.0, accel_mms2=0.0, d_drive_mm=520.0)
-        assert result["speed_pct_of_max"] == pytest.approx(1.5670640550586619)
-
-    def test_larger_wheel_diameter_shifts_speed_range(self):
-        # Daha büyük teker -> aynı delay_us aralığı için daha yüksek mm/s
-        # aralığı (mm_per_step büyüdüğü için) — 0.05 mm/s D=52'de reddediliyordu,
-        # D=520 (10x) ile artık min_speed de 10x büyüdüğü için YİNE reddedilir
-        # ama üst sınır da 10x büyüdüğünden önceden kabul edilen bir orta hız
-        # (ör. 50 mm/s) artık delay_us'i çok küçültüp geçerli kalmalı.
-        result = motion_calc.compute_step_command(speed_mms=50.0, distance_mm=1000.0, accel_mms2=0.0, d_drive_mm=520.0)
-        assert result["delay_us"] == round(1_000_000 * motion_calc.mm_per_step(520.0) / 50.0)
+    def test_speed_pct_of_max(self):
+        assert _step(speed=7.8125)["speed_pct_of_max"] == pytest.approx(10.0)
+        assert _step(speed=78.125)["speed_pct_of_max"] == pytest.approx(100.0)
 
 
 class TestComputeDcDuty:
@@ -174,23 +132,10 @@ class TestComputeDcDuty:
 
 
 class TestConstantsConsistency:
-    def test_v_jumpstart_within_faith_target_range(self):
-        # Fatih'in hedef aralığı 0.1-5mm/s; v_jumpstart (D=52) bu aralığın
-        # İÇİNDE olmalı (~3.19 mm/s) — spesifikasyonun beklediği tutarlılık.
-        mps = motion_calc.mm_per_step(52.0)
-        v_jumpstart = mps * 1_000_000 / motion_calc.STEP_RAMP_START_DELAY_US
-        assert 0.1 < v_jumpstart < 5.0
-        assert v_jumpstart == pytest.approx(3.190680038802134)
+    def test_steps_per_rev_matches_driver_dip(self):
+        # DM556 etiketi: SW5=ON,SW6=ON,SW7=OFF,SW8=ON = 3200 darbe/tur
+        assert motion_calc.STEPS_PER_REV == 3200
 
-    def test_min_speed_matches_saha_notu(self):
-        # Saha notu: "gerçekte ulaşılabilir hız aralığı ~0.106 – çok yüksek"
-        mps = motion_calc.mm_per_step(52.0)
-        min_speed = 1_000_000 * mps / motion_calc.STEP_MAX_DELAY_US
-        assert min_speed == pytest.approx(0.10635600129340446)
-
-    def test_steps_per_rev_matches_microstep_decision(self):
-        # 200 tam adım/tur x 128 mikroadım (DIP SW5=OFF,SW6=OFF,SW7=OFF,SW8=ON) = 25600
-        assert motion_calc.STEPS_PER_REV == 200 * 128
-
-    def test_mm_per_step_matches_manual_formula(self):
-        assert motion_calc.mm_per_step(52.0) == pytest.approx(math.pi * 52.0 / 25600)
+    def test_jumpstart_speed(self):
+        v = motion_calc.mm_per_step(5.0) * 1_000_000 / motion_calc.STEP_RAMP_START_DELAY_US
+        assert v == pytest.approx(0.78125)

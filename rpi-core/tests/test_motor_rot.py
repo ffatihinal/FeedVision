@@ -196,7 +196,7 @@ class TestFeedStartDefaultDcRegression:
         assert body["success"] is True and body["dc_calc"]["duty"] == 2
         assert body["rot_calc"] is None and body["rot_result"] is None
         assert [c["cmd"] for c in bridge.sent_commands[:2]] == ["step", "dc"]
-        assert bridge.sent_commands[0] == {"cmd": "step", "dir": 1, "delay": 1276, "steps": 15671, "accel": 23}
+        assert bridge.sent_commands[0] == {"cmd": "step", "dir": 1, "delay": 312, "steps": 64000, "accel": 156}
         assert bridge.sent_commands[1] == {"cmd": "dc", "dir": "forward", "speed": 2}
         assert bridge.cmds("rot") == []
 

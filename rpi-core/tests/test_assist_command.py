@@ -106,11 +106,11 @@ class TestChannelLimitsAreAccepted:
     KABUL edilmeli (arayüz min/max kutusuna bunları koyuyor)."""
 
     def test_step(self):
-        lim = motion_calc.step_speed_limits_mms(52.0)
+        lim = motion_calc.step_speed_limits_mms(5.0)
         for v in (lim["min"], lim["max"]):
-            motion_calc.compute_step_command(speed_mms=v, distance_mm=10, accel_mms2=0, d_drive_mm=52.0)
+            motion_calc.compute_step_command(speed_mms=v, distance_mm=10, accel_mms2=0, screw_lead_mm=5.0)
         with pytest.raises(ValueError):
-            motion_calc.compute_step_command(speed_mms=lim["max"] * 1.1, distance_mm=10, accel_mms2=0, d_drive_mm=52.0)
+            motion_calc.compute_step_command(speed_mms=lim["max"] * 1.1, distance_mm=10, accel_mms2=0, screw_lead_mm=5.0)
 
     def test_rot(self):
         lim = motion_calc.rot_rpm_limits(52.0, 10.0, 3200)
@@ -203,9 +203,9 @@ class TestMotionParamsAssistFields:
         assert p["assist_dir_invert"] is False
 
     def test_old_file_without_new_fields_gets_defaults(self, isolated_motion_params_config):
-        isolated_motion_params_config.write_text(json.dumps({"D_drive_mm": 50.0}), encoding="utf-8")
+        isolated_motion_params_config.write_text(json.dumps({"screw_lead_mm": 50.0}), encoding="utf-8")
         p = motion_params.get_params()
-        assert p["D_drive_mm"] == 50.0
+        assert p["screw_lead_mm"] == 50.0
         assert p["D_wheel_assist_mm"] == 13.0 and p["ASSIST_PPR"] == 3200 and p["assist_dir_invert"] is False
 
     def test_save_roundtrip(self, isolated_motion_params_config):

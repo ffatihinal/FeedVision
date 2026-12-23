@@ -28,7 +28,7 @@ Kaynak karar: `yazilim_mimarisi.md` Bölüm 3 (Azobex WP1 vault) + `firmware/CUB
 ## STM32 → Pi/PC (durum, saniyede ~20 kez)
 
 ```json
-{"t":12345,"e1":1834,"e2":1801,"um1":96031,"um2":94303,"remaining":0,"running":0,"dc":0,"dcSpeed":0,"rot":0,"rdelay":0,"assist":0,"adelay":0}
+{"t":12345,"e1":1834,"e2":1801,"um1":96031,"um2":94303,"remaining":0,"running":0,"dc":0,"dcSpeed":0,"rot":0,"rdelay":0,"assist":0,"adelay":0,"lim":0,"lstop":0}
 ```
 
 | Alan          | Anlamı                                                     |
@@ -44,6 +44,18 @@ Kaynak karar: `yazilim_mimarisi.md` Bölüm 3 (Azobex WP1 vault) + `firmware/CUB
 | `rdelay`      | Komut edilen (kırpılmış) hedef delay µs (dur ise 0). Rampa sırasındaki anlık hız burada görünmez |
 | `assist`      | Yardımcı çift, KOMUT EDİLEN yön: 0 = dur, 1 = cw, 2 = ccw  |
 | `adelay`      | Yardımcı çiftin komut edilen (kırpılmış) hedef delay µs'si (dur ise 0), `rdelay` ile aynı mantık |
+| `lim`         | Basılı uç switch: 0 = yok, 1 = geri, 2 = ileri, 3 = ikisi (kablo arızası) |
+| `lstop`       | Son uç switch duruşu/reddi: 0 = yok, 1 = geri uç, 2 = ileri uç, 3 = switch arızası. Yeni harekette sıfırlanır |
+
+## Uç switch'leri (vidalı mil)
+
+Her uçta iki NC kontak seri, toprağa bağlı; geri uç PA4 (A2), ileri uç PA5 (A3), iç pull-up.
+Basılı ya da kopuk kablo aynı okunur. Koruma firmware'dedir (1 ms'de bir, host'tan bağımsız):
+
+- Hareket sırasında basılan switch motoru anında durdurur.
+- Basılı switch yönüne `step` komutu `{"err":"limit switch"}` ile reddedilir, ters yön serbesttir.
+- Uçtan uzaklaşırken switch 5 mm içinde bırakmazsa motor durur ve o yön, switch bırakılana kadar kilitlenir.
+- İki switch birden basılıysa hiçbir yöne hareket edilmez.
 
 ## DC motor PWM (22-09-2026 eklendi, backlog #109)
 

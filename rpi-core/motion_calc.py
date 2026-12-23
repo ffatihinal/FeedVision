@@ -16,18 +16,11 @@ Kaynak: Sistem Müh. + Elektronik spesifikasyonu (23-09-2026, sahadan gerçek
 
 import math
 
-# Mikroadım kararı (23-09-2026): DM556 DIP switch SW5=OFF,SW6=OFF,SW7=OFF,SW8=ON
-# = 1/128 mikroadım. Motor başına 200 tam adım/tur × 128 = 25600 mikroadım/tur.
-# Fatih sahada fiziksel olarak ayarlayacak — bu sabit RPi tarafında (burada)
-# tanımlı, firmware kaç mikroadım geldiğini BİLMEZ (sadece darbe üretir),
-# sadece RPi komut hesaplarken bu çarpanı kullanır. main.c'deki 200 adım/tur
-# (mikroadımsız) varsayımıyla KARIŞTIRILMAMALI — bkz. docs/protocol.md
-# "RPM'e çevirmek için mikroadım çarpanı gerekir" bölümü (o hesap ham/raw
-# admin panelindeki manuel µs/adım girişleri için, mikroadım çarpanı=1
-# varsayıyor; burada DIP switch fiziksel olarak 128 mikroadıma ayarlandığı
-# için gerçek değer 128'dir — main.py ui/admin.html "Hareket Analizi"
-# STEP_ANGLE_DEG sabiti de bu değişiklikle tutarlı hale getirildi).
-STEPS_PER_REV = 25600
+# Vidalı mil tahriki (SFU1605) + DM556. DM556 etiketi: SW5=ON,SW6=ON,SW7=OFF,SW8=ON
+# = 3200 darbe/tur (200 tam adım × 16). DIP ile bu sabit AYNI olmalı: firmware
+# mikroadımı bilmez, sadece darbe üretir. Vida adımı (mm/tur) motion_params'ta
+# (screw_lead_mm).
+STEPS_PER_REV = 3200
 
 # firmware/Core/Src/main.c sabitleri — buradan KOPYALANDI (main.c'yi firmware
 # tarafında değiştirmiyoruz, sadece RPi kendi hesaplarken aynı sınırları
@@ -54,13 +47,12 @@ ASSIST_MIN_DELAY_US = 100  # tepe hız (10 kHz darbe)
 ASSIST_MAX_DELAY_US = 60000
 
 
-def mm_per_step(d_drive_mm: float) -> float:
-    """Bir mikroadımın karşılık geldiği doğrusal mesafe (mm) — tahrik
-    tekerleğinin çapına (D_drive_mm) bağlı."""
-    return math.pi * d_drive_mm / STEPS_PER_REV
+def mm_per_step(screw_lead_mm: float) -> float:
+    """Bir mikroadımın karşılık geldiği doğrusal mesafe (mm): vida adımı / darbe-tur."""
+    return screw_lead_mm / STEPS_PER_REV
 
 
-def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float, d_drive_mm: float) -> dict:
+def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float, screw_lead_mm: float) -> dict:
     """mm/s + mm + mm/s² -> ham step komutu ({"steps","delay_us","accel_steps"}).
 
     `speed_mms`/`distance_mm` > 0 zorunlu (çağıran taraf — main.py Pydantic
@@ -70,7 +62,7 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
 
     `delay_us` hesaplanan aralığın [STEP_MIN_DELAY_US, STEP_MAX_DELAY_US]
     dışına çıkması SESSİZCE KIRPILMAZ (firmware'in kendi kırpma davranışının
-    aksine) — operatöre net bir ValueError ile "bu teker çapıyla desteklenen
+    aksine) — operatöre net bir ValueError ile "bu vida adımıyla desteklenen
     hız aralığı şu" bilgisi verilir (Fatih'in açık talebi: firmware'in
     sessizce kırpmasına güvenme).
 
@@ -80,7 +72,7 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
     (operatör kasıtlı olarak rampasız hareket isteyebilir).
 
     Dönen `speed_pct_of_max` (29-09-2026 eklendi): girilen `speed_mms`'in, bu
-    teker çapıyla `STEP_MIN_DELAY_US`'te ulaşılabilecek maksimum hıza (delay_us
+    vida adımıyla `STEP_MIN_DELAY_US`'te ulaşılabilecek maksimum hıza (delay_us
     tepe hızda sabitlendiği için `max_speed_mms = 1e6 * mm_per_step / STEP_MIN_DELAY_US`)
     oranı, % olarak — operatörün UI'da "girdiğin hız motorun tepe hızının
     kaçta kaçı" bilgisini görebilmesi için (JS'de DUPLICATE hesaplanmasın diye
@@ -91,12 +83,12 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
         raise ValueError("Hız (mm/s) 0'dan büyük olmalı")
     if not distance_mm > 0:
         raise ValueError("Mesafe (mm) 0'dan büyük olmalı")
-    if not d_drive_mm > 0:
-        raise ValueError("Tahrik tekerleği çapı (mm) 0'dan büyük olmalı")
+    if not screw_lead_mm > 0:
+        raise ValueError("Vida adımı (mm/tur) 0'dan büyük olmalı")
     if not math.isfinite(speed_mms) or not math.isfinite(distance_mm):
         raise ValueError("Hız ve mesafe sonlu bir sayı olmalı")
 
-    mps = mm_per_step(d_drive_mm)
+    mps = mm_per_step(screw_lead_mm)
 
     # round() öncesi: devasa mesafe (1e308) bölümde sonsuza taşıp OverflowError vermesin
     if distance_mm > STEP_MAX_DISTANCE_MM:
@@ -104,7 +96,7 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
     steps = round(distance_mm / mps)
     if steps <= 0:
         raise ValueError(
-            f"Mesafe ({distance_mm} mm) bu teker çapıyla en az bir mikroadıma karşılık gelmiyor, çok küçük"
+            f"Mesafe ({distance_mm} mm) bu vida adımıyla en az bir mikroadıma karşılık gelmiyor, çok küçük"
         )
     if steps > STEP_MAX_STEPS or distance_mm > STEP_MAX_DISTANCE_MM:
         max_mm = min(STEP_MAX_DISTANCE_MM, STEP_MAX_STEPS * mps)
@@ -117,7 +109,7 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
         min_speed = 1_000_000 * mps / STEP_MAX_DELAY_US
         max_speed = 1_000_000 * mps / STEP_MIN_DELAY_US
         raise ValueError(
-            f"Hız ({speed_mms} mm/s) bu teker çapıyla desteklenen aralığın dışında "
+            f"Hız ({speed_mms} mm/s) bu vida adımıyla desteklenen aralığın dışında "
             f"(min ~{min_speed:.3f} mm/s, max ~{max_speed:.1f} mm/s)"
         )
 
@@ -344,16 +336,16 @@ def _round_range(lo: float, hi: float, digits: int = 3) -> dict:
     return {"min": math.ceil(lo * factor) / factor, "max": math.floor(hi * factor) / factor}
 
 
-def step_speed_limits_mms(d_drive_mm: float) -> dict:
+def step_speed_limits_mms(screw_lead_mm: float) -> dict:
     """NEMA23 desteklenen hız aralığı (mm/s) — delay STEP_MAX/STEP_MIN uçları."""
-    mps = mm_per_step(d_drive_mm)
+    mps = mm_per_step(screw_lead_mm)
     return _round_range(1_000_000 * mps / STEP_MAX_DELAY_US, 1_000_000 * mps / STEP_MIN_DELAY_US)
 
 
-def step_distance_limits_mm(d_drive_mm: float) -> dict:
+def step_distance_limits_mm(screw_lead_mm: float) -> dict:
     """NEMA23 desteklenen mesafe aralığı (mm): en az 1 mikroadım, en çok
     işletme sınırı (STEP_MAX_DISTANCE_MM; firmware adım sayacı sınırından küçükse)."""
-    mps = mm_per_step(d_drive_mm)
+    mps = mm_per_step(screw_lead_mm)
     return _round_range(mps, min(STEP_MAX_DISTANCE_MM, STEP_MAX_STEPS * mps))
 
 
