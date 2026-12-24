@@ -407,7 +407,7 @@ function feedPanelHtml() {
       <button id="home-btn" onclick="sendClampMove('/actuator/home', 'Homing')">Home</button>
       <button id="rewind-btn" onclick="sendClampMove('/actuator/rewind', 'Başa Sar')">Başa Sar</button>
       <label>Elle hareket (mm):</label>
-      <input id="jog-distance" type="number" value="10" min="0.1" max="50" step="any">
+      <input id="jog-distance" type="number" value="10" min="0.1" step="any">
       <button class="fv-jog" onclick="sendJog(1)">◀ Geri</button>
       <button class="fv-jog" onclick="sendJog(0)">İleri ▶</button>
     </div>

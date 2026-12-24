@@ -677,7 +677,7 @@ class TestMotionParamsAndLimitsEndpoints:
         assert lim["assist_mms"] == {"min": 0.213, "max": 127.627}
         assert lim["rot_rpm"] == {"min": 1.626, "max": 975.0}
         assert lim["dc_rpm"] == {"min": 5.2, "max": 520.0}
-        assert lim["step_mms"] == {"min": 0.027, "max": 78.125}
+        assert lim["step_mms"] == {"min": 0.027, "max": 20.0}
         assert lim["distance_mm"]["max"] == 100000
 
     def test_limits_follow_admin_parameters(self, api):
@@ -1314,7 +1314,7 @@ def _firmware_step_duration_s(steps, delay_us, accel_steps):
     return float(delays.sum()) / 1_000_000
 
 
-SPEEDS = [0.5, 1, 5, 10, 50, 100, 250]  # mm/s
+SPEEDS = [0.5, 1, 2, 5, 10, 15, 20]  # mm/s
 DISTANCES = [1, 5, 20, 50, 100, 300, 500, 1000]  # mm
 ACCELS = [0, 0.5, 1, 2, 5, 10, 50, 100, 500, 2000]  # mm/s²
 
@@ -1327,7 +1327,7 @@ class TestFailSafeTimeoutCoversRamp:
         """560 hız/mesafe/ivme kombinasyonunda firmware'in GERÇEK hareket süresi (adım adım simülasyon)
         fail-safe süresinin en az yarısından kısa olmalı; tahmin simülasyonla %0.1 içinde uyuşmalı."""
         checked = 0
-        old_formula_would_have_cut = 0
+        ramp_dominated = 0
         for v in SPEEDS:
             for dist in DISTANCES:
                 for a in ACCELS:
@@ -1340,16 +1340,16 @@ class TestFailSafeTimeoutCoversRamp:
                     timeout = main._feed_fail_safe_timeout_s(sc)
                     assert est == pytest.approx(real, rel=1e-3), (v, dist, a)
                     assert timeout >= 2 * real, (v, dist, a, timeout, real)
-                    if dist / v * 3 + 5 < real:
-                        old_formula_would_have_cut += 1
+                    if real > dist / v * 1.2:
+                        ramp_dominated += 1
                     checked += 1
         assert checked >= 400  # ızgaranın büyük kısmı geçerli kombinasyon
-        assert old_formula_would_have_cut > 20  # test gerçekten eski hatayı yakalıyor (mutant ölür)
+        assert ramp_dominated > 20  # ızgara, rampanın süreyi uzattığı durumları içeriyor
 
-    def test_tester_example_50mms_300mm_accel5(self):
-        sc = motion_calc.compute_step_command(50.0, 300.0, 5.0, 5.0)
+    def test_tester_example_20mms_300mm_accel5(self):
+        sc = motion_calc.compute_step_command(20.0, 300.0, 1.0, 5.0)
         real = _firmware_step_duration_s(sc["steps"], sc["delay_us"], sc["accel_steps"])
-        assert real > 23  # eski fail-safe (6*3+5=23 sn) sağlıklı beslemeyi keserdi
+        assert real > 15 * 2  # rampa süreyi düz mesafe/hız tahmininin (15 sn) çok üstüne çıkarır
         assert main._feed_fail_safe_timeout_s(sc) > real
 
     def test_without_accel_estimate_equals_distance_over_speed(self):
@@ -1365,7 +1365,7 @@ class TestFailSafeTimeoutCoversRamp:
             await asyncio.Event().wait()
 
         monkeypatch.setattr(main, "_sync_watcher", fake_watcher)
-        r = _feed(client, speed_mms=50.0, distance_mm=300.0, accel_mms2=5.0, **COMBOS["nema23_assist"][0])
+        r = _feed(client, speed_mms=20.0, distance_mm=300.0, accel_mms2=1.0, **COMBOS["nema23_assist"][0])
         assert r.status_code == 200, r.text
         assert _wait_for(lambda: len(seen) == 1)
         sc = r.json()["step_calc"]
@@ -1377,9 +1377,9 @@ class TestFailSafeTimeoutCoversRamp:
         client, bridge = api
         monkeypatch.setattr(main, "FEED_SYNC_WAIT_MIN_TIMEOUT_S", 0.1)
         monkeypatch.setattr(main, "FEED_SYNC_WAIT_SAFETY_MARGIN_S", 0.0)
-        r = _feed(client, speed_mms=50.0, distance_mm=300.0, accel_mms2=5.0, **COMBOS["nema23_assist"][0])
+        r = _feed(client, speed_mms=20.0, distance_mm=300.0, accel_mms2=1.0, **COMBOS["nema23_assist"][0])
         assert r.status_code == 200
-        time.sleep(0.6)  # eski formülle (23 sn) değil, gerçek süreyle (>100 sn) bekleniyor
+        time.sleep(0.6)  # düz tahminle değil, rampalı gerçek süreyle bekleniyor
         assert _stops(bridge) == [] and _motion(client)["fault"] is None
         main._sync_watcher_task.cancel()
 

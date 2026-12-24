@@ -32,6 +32,9 @@ STEP_MAX_STEPS = 2_000_000_000
 # Tek bir besleme komutunun işletme üst sınırı (yazım hatası koruması: 1e9 mm gibi
 # bir girdi sessizce kabul edilip saatlerce sürecek bir hareket başlatmasın).
 STEP_MAX_DISTANCE_MM = 100_000
+# İşletme hız sınırı: 24 V + seri bobinli NEMA23 sahada 20 mm/s'ye kadar dönüyor, 25 mm/s'de
+# titreyip kalıyor. Encoder olmadığından kaçan adım fark edilmez ve konum kayar.
+STEP_MAX_MMS = 20.0
 STEP_RAMP_START_DELAY_US = 2000  # main.c STEP_RAMP_START_DELAY_US (rampa başlangıç/bitiş gecikmesi)
 
 # NEMA17 dönüş ekseni (TB6600) sınırları — firmware/Core/Src/main.c'deki
@@ -71,16 +74,14 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
     endpoint'indeki "accel=0 => rampasız" kuralıyla tutarlı bir varsayılan
     (operatör kasıtlı olarak rampasız hareket isteyebilir).
 
-    Dönen `speed_pct_of_max` (29-09-2026 eklendi): girilen `speed_mms`'in, bu
-    vida adımıyla `STEP_MIN_DELAY_US`'te ulaşılabilecek maksimum hıza (delay_us
-    tepe hızda sabitlendiği için `max_speed_mms = 1e6 * mm_per_step / STEP_MIN_DELAY_US`)
-    oranı, % olarak — operatörün UI'da "girdiğin hız motorun tepe hızının
-    kaçta kaçı" bilgisini görebilmesi için (JS'de DUPLICATE hesaplanmasın diye
-    burada hesaplanıp response'a ekleniyor).
+    Dönen `speed_pct_of_max`: girilen `speed_mms`'in en yüksek izinli hıza
+    (`STEP_MAX_MMS`) oranı, % olarak.
     """
     # `not x > 0` (x <= 0 yerine): NaN'ı da yakalar; sonsuzlar aşağıda ayrıca elenir.
     if not speed_mms > 0:
         raise ValueError("Hız (mm/s) 0'dan büyük olmalı")
+    if speed_mms > STEP_MAX_MMS:
+        raise ValueError(f"Hız en fazla {STEP_MAX_MMS:g} mm/s olabilir (üstünde motor adım kaçırır)")
     if not distance_mm > 0:
         raise ValueError("Mesafe (mm) 0'dan büyük olmalı")
     if not screw_lead_mm > 0:
@@ -128,7 +129,7 @@ def compute_step_command(speed_mms: float, distance_mm: float, accel_mms2: float
             accel_steps = round((speed_mms**2 - v_start**2) / (2 * accel_mms2 * mps))
             accel_steps = max(0, min(accel_steps, steps // 2))
 
-    max_speed_mms = 1_000_000 * mps / STEP_MIN_DELAY_US
+    max_speed_mms = min(STEP_MAX_MMS, 1_000_000 * mps / STEP_MIN_DELAY_US)
     speed_pct_of_max = speed_mms / max_speed_mms * 100
 
     return {
@@ -339,7 +340,7 @@ def _round_range(lo: float, hi: float, digits: int = 3) -> dict:
 def step_speed_limits_mms(screw_lead_mm: float) -> dict:
     """NEMA23 desteklenen hız aralığı (mm/s) — delay STEP_MAX/STEP_MIN uçları."""
     mps = mm_per_step(screw_lead_mm)
-    return _round_range(1_000_000 * mps / STEP_MAX_DELAY_US, 1_000_000 * mps / STEP_MIN_DELAY_US)
+    return _round_range(1_000_000 * mps / STEP_MAX_DELAY_US, min(STEP_MAX_MMS, 1_000_000 * mps / STEP_MIN_DELAY_US))
 
 
 def step_distance_limits_mm(screw_lead_mm: float) -> dict:

@@ -27,7 +27,6 @@ HOME_SEARCH_MARGIN_MM = 50.0
 # 3. adım, 2. adımda açılan mesafeden bu kadar fazlasını arar.
 HOME_RETOUCH_EXTRA_MM = 2.0
 ACCEL_MMS2 = 20.0
-JOG_MAX_MM = 50.0
 
 _logger = logging.getLogger("feedvision.actuator")
 
@@ -105,8 +104,8 @@ class Actuator:
     def jog(self, step_dir: int, distance_mm: float) -> None:
         params = self._get_params()
         status = self._check_ready()
-        if not 0 < distance_mm <= JOG_MAX_MM:
-            raise ActuatorError(f"Elle hareket mesafesi 0 ile {JOG_MAX_MM:.0f} mm arasında olmalı.")
+        if not 0 < distance_mm <= params["stroke_mm"]:
+            raise ActuatorError(f"Elle hareket mesafesi 0 ile {params['stroke_mm']:g} mm (strok) arasında olmalı.")
         reason = travel_block_reason(status, step_dir, distance_mm, params)
         if reason:
             raise ActuatorError(reason)

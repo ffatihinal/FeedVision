@@ -1274,14 +1274,14 @@ class MotionParamsPayload(BaseModel):
     # allow_inf_nan=False: sonsuz/NaN çap kaydedilirse sonraki tüm hız hesapları bozulur (422).
     screw_lead_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     stroke_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    home_fast_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_fast_mms: float | None = Field(default=None, gt=0, le=motion_calc.STEP_MAX_MMS, allow_inf_nan=False)
     home_backoff_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    home_backoff_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    home_slow_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_backoff_mms: float | None = Field(default=None, gt=0, le=motion_calc.STEP_MAX_MMS, allow_inf_nan=False)
+    home_slow_mms: float | None = Field(default=None, gt=0, le=motion_calc.STEP_MAX_MMS, allow_inf_nan=False)
     home_offset_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    home_offset_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    rewind_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    jog_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_offset_mms: float | None = Field(default=None, gt=0, le=motion_calc.STEP_MAX_MMS, allow_inf_nan=False)
+    rewind_mms: float | None = Field(default=None, gt=0, le=motion_calc.STEP_MAX_MMS, allow_inf_nan=False)
+    jog_mms: float | None = Field(default=None, gt=0, le=motion_calc.STEP_MAX_MMS, allow_inf_nan=False)
     D_wheel_dc_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     D_rod_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     RPM_MAX_NOLOAD: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -1491,6 +1491,9 @@ def motor_step(c: StepCommand):
     status = bridge.get_status() or {}
     params = motion_params.get_params()
     blocked = _limit_block_reason(status, c.dir)
+    fastest_delay = int(1_000_000 * motion_calc.mm_per_step(params["screw_lead_mm"]) / motion_calc.STEP_MAX_MMS)
+    if not blocked and c.delay < fastest_delay:
+        blocked = f"Hız en fazla {motion_calc.STEP_MAX_MMS:g} mm/s: gecikme en az {fastest_delay} µs olmalı."
     if not blocked and "t" in status:  # gerçek kart durumu varsa
         if not status.get("homed"):
             min_delay = round(1_000_000 * motion_calc.mm_per_step(params["screw_lead_mm"]) / params["jog_mms"])

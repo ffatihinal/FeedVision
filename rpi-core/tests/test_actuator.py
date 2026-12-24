@@ -5,6 +5,7 @@ import threading
 import pytest
 
 import actuator
+import motion_calc
 import motion_params
 
 STEPS_PER_MM = 640
@@ -162,3 +163,23 @@ def test_soft_limits(pos_mm, step_dir, distance, blocked):
 
 def test_no_soft_limit_before_home():
     assert actuator.travel_block_reason({"homed": 0, "pos": 0}, 1, 500, motion_params.DEFAULTS) is None
+
+
+def test_jog_longer_than_50mm_is_allowed():
+    board = SimBoard(carriage=300.0)
+    ctl = _make(board)
+    _run(ctl, lambda: ctl.jog(actuator.DIR_FWD, 200.0))
+    assert ctl.state == "done", ctl.message
+    assert board.carriage == pytest.approx(500.0, abs=0.01)
+
+
+def test_jog_longer_than_stroke_is_rejected():
+    with pytest.raises(actuator.ActuatorError, match="strok"):
+        _make(SimBoard()).jog(actuator.DIR_FWD, 1000.1)
+
+
+def test_step_speed_is_capped():
+    motion_calc.compute_step_command(20.0, 10.0, 0, 5.0)
+    with pytest.raises(ValueError, match="en fazla 20"):
+        motion_calc.compute_step_command(20.1, 10.0, 0, 5.0)
+    assert motion_calc.step_speed_limits_mms(5.0)["max"] == 20.0

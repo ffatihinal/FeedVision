@@ -241,7 +241,7 @@ class TestSuccessPath:
             "delay_us": 312,
             "accel_steps": 156,
             "mm_per_step": pytest.approx(0.0015625),
-            "speed_pct_of_max": pytest.approx(6.4),
+            "speed_pct_of_max": pytest.approx(25.0),
         }
         assert result["dc_calc"]["duty"] == 2
 

@@ -49,11 +49,11 @@ class TestComputeStepCommand:
     def test_speed_boundaries(self):
         min_speed = 1_000_000 * 0.0015625 / motion_calc.STEP_MAX_DELAY_US
         assert _step(speed=min_speed, distance=10.0)["delay_us"] == 60000
-        assert _step(speed=78.125)["delay_us"] == 20
+        assert _step(speed=20.0)["delay_us"] == 78
 
-    @pytest.mark.parametrize("speed", [0.01, 100.0])
-    def test_speed_outside_range_rejected(self, speed):
-        with pytest.raises(ValueError, match="aralığın dışında"):
+    @pytest.mark.parametrize("speed,message", [(0.01, "aralığın dışında"), (100.0, "en fazla 20")])
+    def test_speed_outside_range_rejected(self, speed, message):
+        with pytest.raises(ValueError, match=message):
             _step(speed=speed, distance=10.0)
 
     @pytest.mark.parametrize("speed", [0.0, -5.0])
@@ -75,8 +75,8 @@ class TestComputeStepCommand:
             _step(distance=0.0001)
 
     def test_speed_pct_of_max(self):
-        assert _step(speed=7.8125)["speed_pct_of_max"] == pytest.approx(10.0)
-        assert _step(speed=78.125)["speed_pct_of_max"] == pytest.approx(100.0)
+        assert _step(speed=2.0)["speed_pct_of_max"] == pytest.approx(10.0)
+        assert _step(speed=20.0)["speed_pct_of_max"] == pytest.approx(100.0)
 
 
 class TestComputeDcDuty:
