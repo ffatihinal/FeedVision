@@ -398,6 +398,20 @@ function feedPanelHtml() {
     .map(([key, p]) => `<button type="button" class="fv-preset" data-preset="${key}" onclick="applyFeedPreset('${key}')">${p.label}</button>`)
     .join("");
   return `
+    <h2>Konum ve Homing</h2>
+    <div class="fv-chips">
+      <span class="fv-chip" id="chip-home">Home: —</span>
+      <span class="fv-chip" id="chip-pos">Konum: —</span>
+    </div>
+    <div class="row-group">
+      <button id="home-btn" onclick="sendClampMove('/actuator/home', 'Homing')">Home</button>
+      <button id="rewind-btn" onclick="sendClampMove('/actuator/rewind', 'Başa Sar')">Başa Sar</button>
+      <label>Elle hareket (mm):</label>
+      <input id="jog-distance" type="number" value="10" min="0.1" max="50" step="any">
+      <button class="fv-jog" onclick="sendJog(1)">◀ Geri</button>
+      <button class="fv-jog" onclick="sendJog(0)">İleri ▶</button>
+    </div>
+    <div class="fv-note" id="actuator-message"></div>
     <h2>Besleme Başlat</h2>
     <div class="fv-section-label">NEMA23 (ana besleme) — her zaman çalışır; süreyi mesafe ve hız belirler</div>
     <div class="row-group">
@@ -462,7 +476,7 @@ function feedPanelHtml() {
     <div class="fv-lamp-row">
       <div id="motion-lamp" class="fv-lamp fv-lamp-idle"></div>
       <div>
-        <div id="motion-lamp-title">Çubuk hareketi (encoder)</div>
+        <div id="motion-lamp-title">Motor hareketi (adım sayacı)</div>
         <div id="motion-lamp-diag">Boşta.</div>
       </div>
     </div>
@@ -471,7 +485,7 @@ function feedPanelHtml() {
       <span class="fv-chip" id="chip-rot">Rotasyon çifti: —</span>
       <span class="fv-chip" id="chip-dc">DC: —</span>
     </div>
-    <div class="fv-note">Lamba yalnızca NEMA23/çubuk hareketini encoder'dan doğrular. Rotasyon, Yardımcı çift ve DC için encoder yok: yukarıdaki etiketler sadece kontrol kartına "komut gitti / çalışıyor" bilgisidir, hareketi doğrulamaz.</div>
+    <div class="fv-note">Encoder yok: lamba kartın attığı adımları gösterir, çubuğun gerçekten ilerlediğini doğrulamaz.</div>
   `;
 }
 
@@ -610,6 +624,57 @@ function renderLimitStatus(status) {
   } else {
     message.textContent = status.lim === 3 ? LIMIT_STOP_TEXT[3] : (LIMIT_STOP_TEXT[status.lstop] || "");
   }
+}
+
+// --------------------------------------------------------------------------
+//  Homing / başa sarma / elle hareket (sıra sunucuda: rpi-core/actuator.py)
+// --------------------------------------------------------------------------
+async function postActuator(url, body, label) {
+  let text;
+  try {
+    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (response.ok) {
+      logToConsole(label, `POST ${url}`, "Başlatıldı.", false);
+      return;
+    }
+    const data = await response.json().catch(() => null);
+    text = `Reddedildi: ${formatApiDetail(data && data.detail, response.status)}`;
+  } catch (e) {
+    text = `Ağ hatası: ${e.message}`;
+  }
+  renderFeedStartResult(text, true);
+  logToConsole(label, `POST ${url}`, text, true);
+}
+
+function sendClampMove(url, label) {
+  // Kelepçe sıkılıyken geri hareket çubuğu odadan çeker
+  if (!confirm(`${label}: kelepçe AÇIK mı? Motor geri hareket edecek.`)) return;
+  postActuator(url, { clamp_open: true }, label);
+}
+
+function sendJog(dir) {
+  if (dir === 1 && !confirm("Elle geri: kelepçe AÇIK mı? Motor geri hareket edecek.")) return;
+  postActuator("/actuator/jog", { dir, distance_mm: Number(elById("jog-distance").value) }, "Elle hareket");
+}
+
+let lastActuator = null;
+
+function renderActuator(a) {
+  const message = elById("actuator-message");
+  if (!message || !a) return;
+  lastActuator = a;
+  const home = elById("chip-home");
+  home.textContent = a.homed ? "Home: yapıldı" : "Home: GEREKLİ";
+  home.classList.toggle("on", a.homed);
+  elById("chip-pos").textContent = a.homed
+    ? `Konum: ${a.position_mm.toFixed(1)} / ${a.stroke_mm} mm`
+    : "Konum: bilinmiyor";
+  let text = a.message || "";
+  if (a.homed && !a.busy && a.position_mm >= a.stroke_mm - 1) {
+    text = "Strok sonu: kelepçeyi açın, 'Başa Sar', kelepçeyi sıkıp devam edin.";
+  }
+  message.textContent = text;
+  for (const el of document.querySelectorAll("#home-btn, #rewind-btn, .fv-jog")) el.disabled = a.busy;
 }
 
 // Sayfa açılışında çağrılır: ortak panelleri yerleştirir, son seçimi geri yükler, izinli aralıkları çeker.
@@ -849,8 +914,8 @@ const LAMP_TITLES = {
   disconnected: "Kontrol kartı bağlı değil — komut gitmez.",
   cmd_not_sent: "Komut gitmedi (kod/bağlantı sorunu).",
   starting: "Komut gitti, hareket bekleniyor…",
-  moving: "Encoder hareketi var.",
-  moving_no_step: "Encoder hareketi var (NEMA23 komutu yok — diğer motorlar ya da elle).",
+  moving: "Motor hareket ediyor.",
+  moving_no_step: "Motor hareket ediyor.",
   stalled: "Komut gitti ama hareket yok — kablaj, sürücü veya mekanik kontrol edin.",
   fault: "HATA — tüm motorlar durduruldu.",
 };
@@ -867,7 +932,10 @@ function renderMotionLamp(motion) {
     // Çubuk hızı (mm/s): iki encoder'dan hızlı olan. Nabız hızı ve parlaklık ölçülen hıza
     // orantılı; hız aralığı çok geniş (~0,1 – 300 mm/s) olduğu için logaritmik ölçek
     // (yavaş hızlar da fark edilsin): 0 = en yavaş desteklenen hız, 1 = en hızlı.
-    const v = Math.max(Math.abs(m.enc1_cps || 0) * encoderMmPerCount(1), Math.abs(m.enc2_cps || 0) * encoderMmPerCount(2));
+    // source "pos": hız motor adımından (komut edilen hareket); aksi halde encoder'dan
+    const v = m.source === "pos"
+      ? Math.abs(m.enc1_cps || 0) * ((lastActuator && lastActuator.mm_per_step) || 0.0015625)
+      : Math.max(Math.abs(m.enc1_cps || 0) * encoderMmPerCount(1), Math.abs(m.enc2_cps || 0) * encoderMmPerCount(2));
     const lim = (motionLimits && motionLimits.step_mms) || { min: 0.1, max: 300 };
     const ratio = Math.min(Math.max(Math.log(Math.max(v, lim.min) / lim.min) / Math.log(lim.max / lim.min), 0), 1);
     lamp.style.setProperty("--fv-period", `${(1.4 - 1.05 * ratio).toFixed(2)}s`);  // hızlandıkça daha sık yanıp söner
@@ -910,6 +978,7 @@ function renderLiveMotorViews(data) {
   renderMotionLamp(data.motion);
   renderAuxChips(data.status);
   renderLimitStatus(data.status);
+  renderActuator(data.actuator);
   renderFaultBanner(data.motion && data.motion.fault);
 }
 

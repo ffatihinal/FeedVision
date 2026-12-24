@@ -63,12 +63,10 @@
     <div id="total-mm">— </div>
     <div id="total-unit">mm</div>
     <div class="sub-values">
-      <div class="sub-box"><div class="label">Encoder 1</div><div class="value" id="total-e1">— mm</div></div>
-      <div class="sub-box"><div class="label">Encoder 2</div><div class="value" id="total-e2">— mm</div></div>
+      <div class="sub-box"><div class="label">İleri</div><div class="value" id="total-fwd">— mm</div></div>
+      <div class="sub-box"><div class="label">Geri</div><div class="value" id="total-bwd">— mm</div></div>
     </div>
-    <!-- Bilgilendirme amaçlı — motoru DURDURMAZ, Kontrol Kriterleri'nin
-         davranışından kasıtlı olarak farklı (bkz. feed_totalizer.py). -->
-    <div id="mismatch-banner">⚠ Encoder 1 ve Encoder 2'nin hesapladığı miktar belirgin şekilde farklı — sensör/patinaj kontrolü önerilir.</div>
+    <div style="font-size:12.5px;color:#888">Motor adımından hesaplanır (encoder yok). Homing, başa sarma ve elle hareket sayılmaz.</div>
   </div>
 
   <!-- İkincil: günün ham operasyonel journal kayıtları -->
@@ -98,10 +96,9 @@
       }
       const data = await response.json();
       document.getElementById("total-date").textContent = data.date;
-      document.getElementById("total-mm").textContent = data.total_mm_average.toFixed(1);
-      document.getElementById("total-e1").textContent = `${data.total_mm_e1.toFixed(1)} mm`;
-      document.getElementById("total-e2").textContent = `${data.total_mm_e2.toFixed(1)} mm`;
-      document.getElementById("mismatch-banner").classList.toggle("show", !!data.mismatch_warning);
+      document.getElementById("total-mm").textContent = data.total_mm.toFixed(1);
+      document.getElementById("total-fwd").textContent = `${data.total_forward_mm.toFixed(1)} mm`;
+      document.getElementById("total-bwd").textContent = `${data.total_backward_mm.toFixed(1)} mm`;
     }
 
     async function loadJournal() {

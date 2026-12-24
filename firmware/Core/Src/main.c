@@ -250,6 +250,8 @@ static volatile uint8_t g_lim_stop;        /* son duruş sebebi: 0=yok, 1=geri u
 static volatile uint32_t g_lim_escape[2];
 static volatile uint8_t g_lim_blocked;     /* bit0=dir 0, bit1=dir 1: kaçış başarısız, o yön kilitli */
 static volatile uint8_t g_step_dir;        /* süren hareketin dir değeri */
+static volatile int32_t g_pos;             /* adım sayacı: ileri +, geri - (STOP/switch'te korunur) */
+static volatile uint8_t g_homed;           /* 1 = "zero" ile sıfır noktası tanımlı (reset siler) */
 
 /* --- Encoder okuma durumu ------------------------------------------------
  * Timer'ın sayacı 16 bit (0..65535) ve dolunca başa dönüyor. Toplam mesafeyi
@@ -606,6 +608,7 @@ static void limit_tick(void)
   if (reason == 0U) reason = limit_blocks(g_step_dir);
 
   if (reason != 0U) {
+    if (reason == 3U) g_homed = 0U;
     g_lim_stop = reason;
     step_stop();
   }
@@ -1084,13 +1087,13 @@ static void uart_send(const char *s)
 
 static void send_status(void)
 {
-  char buf[240];   /* en kötü durum (tüm sayılar maksimum basamak) 212 karakter */
+  char buf[280];   /* en kötü durum (tüm sayılar maksimum basamak) 250 karakterin altında */
 
   snprintf(buf, sizeof(buf),
            "{\"t\":%lu,\"e1\":%ld,\"e2\":%ld,\"um1\":%ld,\"um2\":%ld,"
            "\"remaining\":%lu,\"running\":%u,\"dc\":%u,\"dcSpeed\":%u,"
            "\"rot\":%u,\"rdelay\":%lu,\"assist\":%u,\"adelay\":%lu,"
-           "\"lim\":%u,\"lstop\":%u}\r\n",
+           "\"lim\":%u,\"lstop\":%u,\"pos\":%ld,\"homed\":%u}\r\n",
            (unsigned long)HAL_GetTick(),
            (long)g_enc1.total,
            (long)g_enc2.total,
@@ -1105,7 +1108,9 @@ static void send_status(void)
            (unsigned)g_assist.state,
            (unsigned long)((g_assist.state == 0U) ? 0U : g_assist.target_delay_us),
            (unsigned)(g_lim_active[LIM_BACK] | (g_lim_active[LIM_FWD] << 1)),  /* 1=geri, 2=ileri */
-           (unsigned)g_lim_stop);
+           (unsigned)g_lim_stop,
+           (long)g_pos,
+           (unsigned)g_homed);
 
   uart_send(buf);
 }
@@ -1156,6 +1161,22 @@ static void process_command(const char *line)
     rot_stop();      /* dönüş ekseni de durur (sözleşme: stop/reset/bye rot'u keser) */
     assist_stop();   /* yardımcı çift de durur (aynı sözleşme) */
     uart_send("{\"ok\":\"stop\"}\r\n");
+  }
+
+  /* ---- Homing: bulunulan yeri sıfır noktası yap / sıfır noktasını geçersiz say ---- */
+  else if (strcmp(cmd, "zero") == 0) {
+    if (g_step.running) {
+      uart_send("{\"err\":\"motor running\"}\r\n");
+      return;
+    }
+    g_pos = 0;
+    g_homed = 1U;
+    uart_send("{\"ok\":\"zero\"}\r\n");
+  }
+
+  else if (strcmp(cmd, "unhome") == 0) {
+    g_homed = 0U;
+    uart_send("{\"ok\":\"unhome\"}\r\n");
   }
 
   /* ---- DC motor ---- */
@@ -1858,12 +1879,14 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     if (g_step.remaining > 0U) {
       g_step.remaining--;
     }
+    g_pos += (g_step_dir == LIM_FWD_DIR) ? 1 : -1;
 
     /* Uçtan kaçış sınırı: arkadaki switch bu kadar adımda bırakmıyorsa dur */
     uint8_t behind = (g_step_dir == LIM_FWD_DIR) ? LIM_BACK : LIM_FWD;
     if (g_lim_active[behind] && (++g_lim_escape[behind] >= LIM_ESCAPE_STEPS)) {
       g_lim_blocked |= (uint8_t)(1U << g_step_dir);
       g_lim_stop = 3U;
+      g_homed = 0U;                  /* switch arızasında sıfır noktasına güvenilmez */
       step_stop();
       return;
     }

@@ -53,6 +53,7 @@ class MotionMonitor:
         self._samples: deque = deque()  # (t, e1, e2)
         self._running = False
         self._connected = False
+        self._from_pos = False
         self._running_since: Optional[float] = None
         self._last_motion_at: Optional[float] = None
         self._cmd_failure: Optional[dict] = None  # {"at", "reason"}
@@ -99,7 +100,12 @@ class MotionMonitor:
                 self._samples.clear()
                 self._set_running(False, now)
                 return
-            e1, e2 = status.get("e1"), status.get("e2")
+            # Konum sayacı varsa (vidalı mil) hareket motor adımından izlenir; encoder takılı değil.
+            self._from_pos = "pos" in status
+            if self._from_pos:
+                e1 = e2 = status.get("pos")
+            else:
+                e1, e2 = status.get("e1"), status.get("e2")
             if isinstance(e1, (int, float)) and isinstance(e2, (int, float)):
                 self._samples.append((now, e1, e2))
             while self._samples and now - self._samples[0][0] > self.window_s:
@@ -175,6 +181,7 @@ class MotionMonitor:
                 ),
                 "fault": dict(self._fault) if self._fault is not None else None,
                 "running": self._running,
+                "source": "pos" if self._from_pos else "encoder",
                 "enc1_cps": round(enc1_cps, 2),
                 "enc2_cps": round(enc2_cps, 2),
                 "stall_timeout_s": self.stall_timeout_s,

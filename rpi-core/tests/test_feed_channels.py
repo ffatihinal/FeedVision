@@ -1606,3 +1606,29 @@ class TestFeedStartLimitSwitch:
         r = _feed(client, dir=step_dir, **COMBOS["only_nema23"][0])
         assert r.status_code == 200, r.text
         assert bridge.sent_commands[0]["cmd"] == "step"
+
+
+class TestFeedRequiresHome:
+    """Gerçek kart durumu (`t` var): homing yoksa ya da strok aşılacaksa besleme başlamaz."""
+
+    @pytest.mark.parametrize(
+        "status,match",
+        [({"t": 1, "homed": 0, "pos": 0}, "Home"), ({"t": 1, "homed": 1, "pos": 999 * 640}, "Strok sonu")],
+    )
+    def test_rejected_without_sending(self, api, monkeypatch, status, match):
+        client, bridge = api
+        monkeypatch.setattr(bridge, "get_status", lambda: status)
+        r = _feed(client, dir=0, **COMBOS["only_nema23"][0])
+        assert r.status_code == 409 and match in r.json()["detail"], r.text
+        assert bridge.sent_commands == []
+
+    def test_accepted_after_home(self, api, monkeypatch):
+        client, bridge = api
+        monkeypatch.setattr(bridge, "get_status", lambda: {"t": 1, "homed": 1, "pos": 0, "running": 0})
+        assert _feed(client, dir=0, **COMBOS["only_nema23"][0]).status_code == 200
+
+    @pytest.mark.parametrize("url", ["/actuator/home", "/actuator/rewind"])
+    def test_clamp_confirmation_is_required(self, api, url):
+        client, bridge = api
+        assert client.post(url, json={}).status_code == 409
+        assert bridge.sent_commands == []

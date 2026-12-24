@@ -505,6 +505,24 @@
     <div class="row-group">
       <label>Vida Adımı (mm/tur):</label>
       <input id="mp-d-drive" type="number" min="0.1" step="0.01" oninput="saveMotionParam('screw_lead_mm', this.value)">
+      <label>Strok / ileri sınır (mm):</label>
+      <input id="mp-stroke_mm" type="number" min="0.1" step="any" onchange="saveMotionParam('stroke_mm', this.value)">
+      <label>Homing 1: arama hızı (mm/s):</label>
+      <input id="mp-home_fast_mms" type="number" min="0.1" step="any" onchange="saveMotionParam('home_fast_mms', this.value)">
+      <label>Homing 2: geri açılma (mm):</label>
+      <input id="mp-home_backoff_mm" type="number" min="0.1" step="any" onchange="saveMotionParam('home_backoff_mm', this.value)">
+      <label>Homing 2: açılma hızı (mm/s):</label>
+      <input id="mp-home_backoff_mms" type="number" min="0.1" step="any" onchange="saveMotionParam('home_backoff_mms', this.value)">
+      <label>Homing 3: hassas dokunuş hızı (mm/s):</label>
+      <input id="mp-home_slow_mms" type="number" min="0.1" step="any" onchange="saveMotionParam('home_slow_mms', this.value)">
+      <label>Homing 4: 0 mesafesi (mm):</label>
+      <input id="mp-home_offset_mm" type="number" min="0.1" step="any" onchange="saveMotionParam('home_offset_mm', this.value)">
+      <label>Homing 4: hız (mm/s):</label>
+      <input id="mp-home_offset_mms" type="number" min="0.1" step="any" onchange="saveMotionParam('home_offset_mms', this.value)">
+      <label>Başa sarma hızı (mm/s):</label>
+      <input id="mp-rewind_mms" type="number" min="0.1" step="any" onchange="saveMotionParam('rewind_mms', this.value)">
+      <label>Elle hareket hızı (mm/s):</label>
+      <input id="mp-jog_mms" type="number" min="0.1" step="any" onchange="saveMotionParam('jog_mms', this.value)">
       <label>DC Sürtünme Teker Çapı D_wheel_dc (mm):</label>
       <input id="mp-d-wheel-dc" type="number" min="0.1" step="0.01" oninput="saveMotionParam('D_wheel_dc_mm', this.value)">
       <label>Besleme Çubuğu Çapı D_rod (mm):</label>
@@ -2925,6 +2943,7 @@
       try {
         const r = await fetch("/motion-params");
         const data = await r.json();
+        for (const key of ["stroke_mm", "home_fast_mms", "home_backoff_mm", "home_backoff_mms", "home_slow_mms", "home_offset_mm", "home_offset_mms", "rewind_mms", "jog_mms"]) document.getElementById(`mp-${key}`).value = data.params[key];
         document.getElementById("mp-d-drive").value = data.params.screw_lead_mm;
         document.getElementById("mp-d-wheel-dc").value = data.params.D_wheel_dc_mm;
         document.getElementById("mp-d-rod").value = data.params.D_rod_mm;

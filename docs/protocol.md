@@ -28,7 +28,7 @@ Kaynak karar: `yazilim_mimarisi.md` Bölüm 3 (Azobex WP1 vault) + `firmware/CUB
 ## STM32 → Pi/PC (durum, saniyede ~20 kez)
 
 ```json
-{"t":12345,"e1":1834,"e2":1801,"um1":96031,"um2":94303,"remaining":0,"running":0,"dc":0,"dcSpeed":0,"rot":0,"rdelay":0,"assist":0,"adelay":0,"lim":0,"lstop":0}
+{"t":12345,"e1":1834,"e2":1801,"um1":96031,"um2":94303,"remaining":0,"running":0,"dc":0,"dcSpeed":0,"rot":0,"rdelay":0,"assist":0,"adelay":0,"lim":0,"lstop":0,"pos":0,"homed":0}
 ```
 
 | Alan          | Anlamı                                                     |
@@ -45,7 +45,15 @@ Kaynak karar: `yazilim_mimarisi.md` Bölüm 3 (Azobex WP1 vault) + `firmware/CUB
 | `assist`      | Yardımcı çift, KOMUT EDİLEN yön: 0 = dur, 1 = cw, 2 = ccw  |
 | `adelay`      | Yardımcı çiftin komut edilen (kırpılmış) hedef delay µs'si (dur ise 0), `rdelay` ile aynı mantık |
 | `lim`         | Basılı uç switch: 0 = yok, 1 = geri, 2 = ileri, 3 = ikisi (kablo arızası) |
+| `pos`         | Adım sayacı: ileri +, geri -. STOP ve switch duruşunda korunur, kart reseti sıfırlar |
+| `homed`       | 1 = `zero` ile sıfır noktası tanımlı; reset, `unhome` ve switch arızası siler |
 | `lstop`       | Son uç switch duruşu/reddi: 0 = yok, 1 = geri uç, 2 = ileri uç, 3 = switch arızası. Yeni harekette sıfırlanır |
+
+## Homing
+
+`{"cmd":"zero"}` duran motorun konumunu 0 yapar ve `homed=1` kurar (hareket sırasında `err`).
+`{"cmd":"unhome"}` `homed` bayrağını siler. Homing sırası Pi'dedir (`rpi-core/actuator.py`):
+`unhome` → geri uca hızlı arama → geri açılma → yavaş dokunuş → 0 mesafesi → `zero`.
 
 ## Uç switch'leri (vidalı mil)
 

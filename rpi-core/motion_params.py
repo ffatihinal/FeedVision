@@ -49,6 +49,16 @@ _BOOL_FIELDS: frozenset[str] = frozenset({"assist_dir_invert"})
 # SADECE dosya hiç yoksa veya bir alan eksikse kullanılır.
 DEFAULTS: dict[str, float | int | bool] = {
     "screw_lead_mm": 5.0,  # vidalı mil adımı (mm/tur), SFU1605
+    # Vidalı mil hareketleri (mm, mm/s) — Admin'den değiştirilir
+    "stroke_mm": 1000.0,  # 0 noktasından ileri yazılım sınırı — sahada ölçülüp girilecek
+    "home_fast_mms": 10.0,  # homing 1. adım: switch'i arama
+    "home_backoff_mm": 5.0,  # homing 2. adım: geri açılma mesafesi
+    "home_backoff_mms": 5.0,
+    "home_slow_mms": 0.5,  # homing 3. adım: hassas dokunuş
+    "home_offset_mm": 3.0,  # homing 4. adım: switch'ten uzaklaşıp 0 noktası
+    "home_offset_mms": 2.0,
+    "rewind_mms": 10.0,  # "Başa Sar" hızı
+    "jog_mms": 5.0,  # elle hareket hızı (homing yokken ham adım için de üst sınır)
     "D_wheel_dc_mm": 52.0,  # DC motorun sürtünme tekeri çapı — D_drive ile aynı beklenir, ayrı alan
     "D_rod_mm": 10.0,  # besleme çubuğu çapı — mevcut stok, ileride değişebilir
     "RPM_MAX_NOLOAD": 100.0,  # DC motor milinin %100 duty'deki tahmini boşta dönüş hızı — PLACEHOLDER, sahada %100 duty'de arayüzdeki encoder hızından okunup güncellenecek

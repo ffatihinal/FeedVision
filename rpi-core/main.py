@@ -49,6 +49,7 @@ import rules_store
 import vision_raw_log
 import vision_settings_store
 from feed_totalizer import totalizer as feed_totalizer
+import actuator
 from image_preprocess import apply_clahe
 from motion_monitor import motion_monitor
 from rule_engine import evaluate_rules
@@ -126,15 +127,9 @@ _motion_monitor_task: "asyncio.Task | None" = None
 # aşağısı) — farklı bir thread'den loop'a görev iletmenin doğru/güvenli yolu.
 _main_event_loop: "asyncio.AbstractEventLoop | None" = None
 
-# En son gönderilen step komutunun yönü (29-09-2026, Madde 5) — STM32'nin
-# periyodik durumunda step motor yönü YOK (bkz. docs/protocol.md, sadece DC
-# motor için `dc` var), bu yüzden feed_totalizer.update()'in "ileri mi geri
-# mi besleniyor" ayrımı yapabilmesi için Pi tarafında AYRICA tutuluyor.
-# /motor/step VE /motor/feed-start ikisi de günceller (motor_stop/reset
-# yönü DEĞİŞTİRMEZ — motor son bildiği yönde durmuş sayılır, bir sonraki
-# hareket zaten yeni bir dir ile gelir). None = henüz hiç step komutu
-# gönderilmedi (servis yeni başladı).
-_last_step_dir: "int | None" = None
+# Günlük besleme sayacı yalnızca "Besleme Başlat" hareketini sayar: homing, başa
+# sarma ve elle hareket kelepçe açıkken yapılır (bkz. _set_feed_counting).
+_feed_counting = False
 
 # ROI drift düzeltme: bir önceki karede gerçekten bulunan bezel köşeleri,
 # kamera başına bellekte tutulur. Neden gerekli: kalibrasyon anındaki
@@ -1080,6 +1075,23 @@ def _collect_roi_readings(cam_ids: set[str]) -> dict[tuple[str, str], dict]:
     return readings
 
 
+actuator_ctl = actuator.Actuator(
+    lambda: bridge, motion_params.get_params, on_start=lambda: _set_feed_counting(False)
+)
+
+
+def _update_feed_total(status: dict) -> None:
+    lead = motion_params.get_params()["screw_lead_mm"]
+    feed_totalizer.update(status, motion_calc.mm_per_step(lead), counting=_feed_counting)
+
+
+def _set_feed_counting(counting: bool) -> None:
+    """Önce eski moda ait adımları işler, sonra modu değiştirir."""
+    global _feed_counting
+    _update_feed_total(bridge.get_status())
+    _feed_counting = counting
+
+
 async def _rule_engine_loop():
     """Arka planda sürekli çalışır: RULE_CHECK_INTERVAL_S'te bir kayıtlı
     Kontrol Kriterlerini değerlendirir, ihlal varsa motoru durdurur + alarm
@@ -1092,7 +1104,7 @@ async def _rule_engine_loop():
     while True:
         try:
             stm32_status = bridge.get_status()
-            feed_totalizer.update(stm32_status, step_dir=_last_step_dir)
+            _update_feed_total(stm32_status)
 
             rules = rules_store.get_rules()
             if rules:
@@ -1108,6 +1120,7 @@ async def _rule_engine_loop():
                 # ısrarla durdurmalı (ör. UI'dan yanlışlıkla tekrar
                 # başlatılırsa bir sonraki döngüde yine durdurulur).
                 if any(v.stop_motor for v in violations):
+                    actuator_ctl.abort()
                     bridge.send_command({"cmd": "stop"})
             else:
                 _current_violations = []
@@ -1194,7 +1207,7 @@ async def _motion_monitor_loop():
             connected = bridge.is_connected
             motion_monitor.observe(status, connected, time.monotonic())
             watcher_active = _sync_watcher_task is not None and not _sync_watcher_task.done()
-            active = watcher_active or bool(status.get("running"))
+            active = watcher_active or actuator_ctl.busy or bool(status.get("running"))
             if prev_connected and not connected and prev_active and not getattr(bridge, "intentional_disconnect", False):
                 # Beklenmedik kopma (kablo/USB). Operatörün bilerek kestiği bağlantı HATA sayılmaz.
                 _trigger_fault("Seri bağlantı", "besleme sürerken kontrol kartı bağlantısı koptu")
@@ -1260,6 +1273,15 @@ async def _vision_raw_log_loop():
 class MotionParamsPayload(BaseModel):
     # allow_inf_nan=False: sonsuz/NaN çap kaydedilirse sonraki tüm hız hesapları bozulur (422).
     screw_lead_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    stroke_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_fast_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_backoff_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_backoff_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_slow_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_offset_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    home_offset_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    rewind_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    jog_mms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     D_wheel_dc_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     D_rod_mm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     RPM_MAX_NOLOAD: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -1407,6 +1429,7 @@ def _stop_all_channels() -> dict:
     """4 kanala BAĞIMSIZ stop gönderir; biri exception verse ya da yanıt vermese de
     diğerleri yine denenir. Çalışan feed-start watcher'ı iptal edilir. Asla exception
     fırlatmaz. Dönen: kanal -> bridge.send_command sonucu ({"sent": False, "error": ...} hata halinde)."""
+    actuator_ctl.abort()  # süren homing/başa sarma bir sonraki adımı göndermesin
     if _sync_watcher_task is not None and not _sync_watcher_task.done():
         _sync_watcher_task.cancel()
     results: dict = {}
@@ -1464,12 +1487,21 @@ def _trigger_fault(motor: str, detail: str, stop_all: bool = True) -> dict:
 
 @app.post("/motor/step")
 def motor_step(c: StepCommand):
-    global _last_step_dir
-    # feed_totalizer'ın yön-farkındalıklı sayabilmesi için (bkz. _last_step_dir
-    # yorumu) — komut STM32'ye gönderilemese bile (bağlı değil vb.) burada
-    # tutulan "niyet edilen yön" zararsız (encoder zaten hareket etmediği için
-    # totalizer'da hiçbir delta oluşmaz, yanlış bir şey sayılmaz).
-    _last_step_dir = c.dir
+    _reject_if_busy()
+    status = bridge.get_status() or {}
+    params = motion_params.get_params()
+    blocked = _limit_block_reason(status, c.dir)
+    if not blocked and "t" in status:  # gerçek kart durumu varsa
+        if not status.get("homed"):
+            min_delay = round(1_000_000 * motion_calc.mm_per_step(params["screw_lead_mm"]) / params["jog_mms"])
+            if c.delay < min_delay:
+                blocked = f"Home yapılmadan hız sınırlı: gecikme en az {min_delay} µs olmalı."
+        else:
+            distance = c.steps * motion_calc.mm_per_step(params["screw_lead_mm"])
+            blocked = actuator.travel_block_reason(status, c.dir, distance, params)
+    if blocked:
+        raise HTTPException(status_code=409, detail=blocked)
+    _set_feed_counting(False)
     # send_command artık {"sent","raw_command","command","raw_reply","reply","timed_out"}
     # döndürüyor — UI hem gönderdiğimiz ham komutu hem STM32'nin ok/err yanıtını gösterebilsin diye.
     try:
@@ -1493,6 +1525,7 @@ def motor_stop():
     # motoru durdurmuş olur, bu satır sadece log gürültüsünü önler.
     if _sync_watcher_task is not None and not _sync_watcher_task.done():
         _sync_watcher_task.cancel()
+    actuator_ctl.abort()
     motion_monitor.note_stop()
     return bridge.send_command({"cmd": "stop"})
 
@@ -1870,6 +1903,51 @@ def _resolve_aux_selection(c: "FeedStartCommand") -> dict:
     }
 
 
+def _reject_if_busy() -> None:
+    if actuator_ctl.busy:
+        raise HTTPException(status_code=409, detail="Homing ya da başka bir hareket sürüyor: bitmesini bekleyin ya da Dur'a basın.")
+
+
+def _run_actuator(action) -> dict:
+    try:
+        action()
+    except actuator.ActuatorError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    motion_monitor.clear_fault()
+    return {"success": True, "actuator": actuator_ctl.snapshot()}
+
+
+class ClampConfirmation(BaseModel):
+    clamp_open: bool = False  # operatör kelepçenin açık olduğunu onayladı
+
+
+class JogCommand(BaseModel):
+    dir: int = Field(ge=0, le=1)  # 0 ileri, 1 geri
+    distance_mm: float = Field(gt=0, allow_inf_nan=False)
+
+
+def _require_open_clamp(c: ClampConfirmation) -> None:
+    if not c.clamp_open:
+        raise HTTPException(status_code=409, detail="Kelepçenin açık olduğunu onaylayın (çubuk geri çekilmesin).")
+
+
+@app.post("/actuator/home")
+def actuator_home(c: ClampConfirmation):
+    _require_open_clamp(c)
+    return _run_actuator(actuator_ctl.home)
+
+
+@app.post("/actuator/rewind")
+def actuator_rewind(c: ClampConfirmation):
+    _require_open_clamp(c)
+    return _run_actuator(actuator_ctl.rewind)
+
+
+@app.post("/actuator/jog")
+def actuator_jog(c: JogCommand):
+    return _run_actuator(lambda: actuator_ctl.jog(c.dir, c.distance_mm))
+
+
 def _limit_block_reason(status: dict, step_dir: int) -> str | None:
     """Basılı uç switch bu yöne hareketi engelliyorsa operatöre gösterilecek metin.
     Asıl koruma firmware'dedir; bu kontrol reddi motor HATASI saymadan önce bildirir."""
@@ -1907,17 +1985,23 @@ def motor_feed_start(c: FeedStartCommand):
     *_result (ham send_command sonucu), started (kanal listesi), assist_dir,
     warnings.
     """
-    global _sync_watcher_task, _sync_watcher_motors, _last_step_dir
+    global _sync_watcher_task, _sync_watcher_motors
 
     if c.dir not in (0, 1):
         raise HTTPException(status_code=400, detail=f"dir 0 (ileri) veya 1 (geri) olmalı ({c.dir} geçersiz)")
     sel = _resolve_aux_selection(c)
 
-    blocked = _limit_block_reason(bridge.get_status(), c.dir)
+    _reject_if_busy()
+    status = bridge.get_status() or {}
+    params = motion_params.get_params()
+    blocked = _limit_block_reason(status, c.dir)
+    if not blocked and "t" in status and not status.get("homed"):
+        blocked = "Önce Home yapın: konum bilinmeden besleme başlatılamaz."
+    if not blocked:
+        blocked = actuator.travel_block_reason(status, c.dir, c.distance_mm, params)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
 
-    params = motion_params.get_params()
     errors: list[str] = []
 
     step_calc = None
@@ -1984,10 +2068,7 @@ def motor_feed_start(c: FeedStartCommand):
     if dc_calc is not None:
         aux_commands.append(("dc", {"cmd": "dc", "dir": c.dc_dir, "speed": dc_calc["duty"]}))
 
-    # feed_totalizer'ın yön-farkındalıklı sayabilmesi için (bkz. _last_step_dir
-    # yorumu, /motor/step ile AYNI desen) — dönüşümler zaten geçerli, komut
-    # gönderilmeden hemen önce set ediliyor.
-    _last_step_dir = c.dir
+    _set_feed_counting(True)
     step_command = {
         "cmd": "step",
         "dir": c.dir,
@@ -2148,6 +2229,7 @@ async def ws_status(websocket: WebSocket):
                     # Hareket durum lambası (21-10-2026): encoder'dan ölçülen çubuk
                     # hareketi (bkz. motion_monitor.py) — Operatör + Admin aynı veriyi çizer.
                     "motion": motion_monitor.snapshot(time.monotonic()),
+                    "actuator": actuator_ctl.snapshot(),
                 }
             )
             await asyncio.sleep(0.1)
@@ -2246,11 +2328,9 @@ def journal_today(lines: int = 200):
 
 
 @app.get("/feed-total/today")
-def feed_total_today():
-    """Bugünün toplam besleme miktarı özeti (mm) — headline rakam
-    total_mm_average (29-09-2026'dan beri NET: ileri-geri fark, iki encoder
-    ortalaması), ayrıca e1/e2 ayrı ayrı NET + ham ileri/geri ayrımı
-    (total_forward_mm_*/total_backward_mm_*) + uyuşmazlık uyarısı."""
+def get_feed_total_today():
+    """Günün toplam beslemesi (motor adımından): `total_mm` (net), `total_forward_mm`,
+    `total_backward_mm`."""
     return feed_totalizer.get_summary()
 
 
